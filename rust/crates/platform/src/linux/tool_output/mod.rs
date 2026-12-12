@@ -11,6 +11,7 @@ pub mod journal;
 pub mod package_names;
 pub mod packages;
 pub mod services;
+pub mod tailscale;
 pub mod upgradable;
 
 #[cfg(test)]

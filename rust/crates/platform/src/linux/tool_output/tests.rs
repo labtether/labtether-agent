@@ -12,6 +12,7 @@ use super::services::{ServiceRow, parse_unit_files, parse_units, unloaded_units}
 
 mod journal;
 mod packages;
+mod tailscale;
 mod upgradable;
 
 const UNITS: &[u8] = include_bytes!("testdata/debian13-units.txt");

@@ -34,6 +34,8 @@
 
 mod commands;
 #[cfg(target_os = "linux")]
+mod connectors;
+#[cfg(target_os = "linux")]
 mod cron;
 mod disks;
 #[cfg(target_os = "linux")]
@@ -47,6 +49,8 @@ mod packages;
 mod processes;
 #[cfg(target_os = "linux")]
 mod services;
+#[cfg(target_os = "linux")]
+mod tailscale;
 #[cfg(target_os = "linux")]
 mod users;
 #[cfg(target_os = "linux")]
@@ -65,6 +69,8 @@ pub const PAGES: &[fn(&mut Features, &Settings)] = &[
     processes::register,
     #[cfg(target_os = "linux")]
     containers,
+    #[cfg(target_os = "linux")]
+    connectors::register,
 ];
 
 /// The Docker page, then the web service page, which lists containers
@@ -83,6 +89,7 @@ pub const COMMAND_PAGES: &[fn(&mut Features, &Settings, &Commands)] = &[
     logs::register,
     packages::register,
     services::register,
+    tailscale::register,
     users::register,
 ];
 

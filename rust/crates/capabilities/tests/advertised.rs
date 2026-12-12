@@ -167,7 +167,8 @@ fn check_host(search_path: &str) {
         );
     }
     for (key, value) in &metadata {
-        if key == "agent_capability_mode" || key == "agent_edition" {
+        if key == "agent_capability_mode" || key == "agent_edition" || key.starts_with("tailscale_")
+        {
             continue;
         }
         if let Some((_, allowed)) = BACKENDS.iter().find(|(name, _)| name == key) {

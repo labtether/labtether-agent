@@ -20,6 +20,8 @@ use crate::processes;
 use crate::{Commands, disks, network};
 
 #[cfg(target_os = "linux")]
+mod connectors;
+#[cfg(target_os = "linux")]
 pub(crate) mod fakebin;
 #[cfg(target_os = "linux")]
 mod log_stream;
@@ -27,6 +29,8 @@ mod log_stream;
 mod logs;
 #[cfg(target_os = "linux")]
 mod services;
+#[cfg(target_os = "linux")]
+mod tailscale;
 
 /// The command rules over the test machine's usual `PATH`.
 #[cfg(target_os = "linux")]

@@ -212,8 +212,11 @@ or `rpm`, or `none`) and `log_backend` (`journalctl` or `none`). Both agents
 decide these once at start. The `capabilities` list stays empty, so the Hub
 offers no terminal, desktop, files or power. Linux sends no `agent_edition`:
 the Hub reports an edition only for `monitoring`, and the console shows none
-without it. Heartbeat details the Go agent learns by running a program
-(`tailscale status`) are not sent.
+without it. On Linux, when `tailscale` is on `PATH` and allowed by the
+command rules, `tailscale status --json` and `tailscale version` populate
+the `tailscale_*` heartbeat keys, and local TCP probes on `127.0.0.1`
+(cached 60 s) report Proxmox VE (8006), PBS (8007), TrueNAS (443) and
+Home Assistant (8123) in heartbeat `connectors`.
 
 ## macOS: the monitoring edition
 
@@ -366,9 +369,7 @@ This binary is not hardened and not a replacement for the Go agent:
 - outbound rules for NPM's requests only: the enrollment request and the
   WebSocket dial do not refuse loopback or private addresses the way the
   Go agent's outbound policy does;
-- no Tailscale details beyond whether it is installed, no connector probes
-  for Proxmox, PBS, TrueNAS or Home Assistant ports (the Docker endpoint is
-  the only connector), and no `cap_*` words for pages it does not answer;
+- no `cap_*` words for pages this agent does not answer;
 - no `df -kP` fallback: when `/proc/mounts` cannot be read, `disk.list`
   replies with an error saying so (Go runs `df` then);
 - no actions: `process.kill`, `network.action`, `service.action`,
