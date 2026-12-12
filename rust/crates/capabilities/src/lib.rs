@@ -50,7 +50,11 @@ mod power;
 #[cfg(target_os = "linux")]
 mod processes;
 #[cfg(target_os = "linux")]
+mod remote_command;
+#[cfg(target_os = "linux")]
 mod services;
+#[cfg(target_os = "linux")]
+mod ssh_keys;
 #[cfg(target_os = "linux")]
 mod tailscale;
 #[cfg(target_os = "linux")]
@@ -76,6 +80,8 @@ pub const PAGES: &[fn(&mut Features, &Settings)] = &[
     #[cfg(target_os = "linux")]
     connectors::register,
     #[cfg(target_os = "linux")]
+    ssh_keys::register,
+    #[cfg(target_os = "linux")]
     wol::register,
 ];
 
@@ -93,8 +99,10 @@ fn containers(features: &mut Features, settings: &Settings) {
 pub const COMMAND_PAGES: &[fn(&mut Features, &Settings, &Commands)] = &[
     cron::register,
     logs::register,
+    network::register_actions,
     packages::register,
     power::register,
+    remote_command::register,
     services::register,
     tailscale::register,
     users::register,

@@ -29,6 +29,9 @@ const HUB_WORDS: &[(&str, &str, &str)] = &[
     ("journal.query", "cap_logs", "query"),
     ("webservice.sync", "cap_web_services", "sync"),
     ("wol.send", "cap_wol", "send"),
+    ("ssh_key.install", "cap_ssh_keys", "manage"),
+    ("ssh_key.remove", "cap_ssh_keys", "manage"),
+    ("command.request", "cap_commands", "run"),
 ];
 
 /// The Hub's heartbeat `capabilities` list rules: `(request, capability)`.
@@ -43,7 +46,7 @@ const NO_REQUEST: &[(&str, &str)] = &[("cap_logs", "stored"), ("cap_logs", "stre
 const BACKENDS: &[(&str, &[&str])] = &[
     ("log_backend", &["journalctl", "none"]),
     ("network_backend", &["ifconfig"]),
-    ("network_action_backend", &["none"]),
+    ("network_action_backend", &["netplan", "nmcli", "none"]),
     ("power_actions", &["reboot,shutdown"]),
     ("service_backend", &["systemd", "none"]),
     (
@@ -222,14 +225,14 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
     let got_words: Vec<(String, String)> = advertised.metadata.into_iter().collect();
     let mut want: Vec<(String, String)> = [
         ("agent_capability_mode", "explicit"),
+        ("cap_commands", "run"),
         ("cap_disks", "list"),
-        ("cap_network", "list"),
         ("cap_processes", "list,kill"),
         ("cap_schedules", "list"),
+        ("cap_ssh_keys", "manage"),
         ("cap_users", "list"),
         ("cap_web_services", "sync"),
         ("cap_wol", "send"),
-        ("network_action_backend", "none"),
         ("network_backend", "ifconfig"),
     ]
     .iter()
@@ -252,11 +255,14 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
     let mut handled = built.message_types();
     handled.sort_unstable();
     let mut want_handled = vec![
+        "command.request",
         "cron.list",
         "disk.list",
         "network.list",
         "process.kill",
         "process.list",
+        "ssh_key.install",
+        "ssh_key.remove",
         "users.list",
         "webservice.sync",
         "wol.send",
@@ -270,53 +276,66 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
 }
 
 // Faults: the Linux agent leaves out a page it answers or names one it
-// does not (`action` for network, or services/packages whose tool is
-// missing; a `rpm`-only host advertising `package.action`), sends
-// `cap_services=""` or `cap_packages=""`, sends an edition (the console
-// would say "Monitoring only"), or names another backend than Go's.
+// does not (actions whose tool is missing; a `rpm`-only host advertising
+// `package.action`), sends `cap_services=""` or `cap_packages=""`, sends
+// an edition (the console would say "Monitoring only"), or names another
+// backend than Go's.
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_sends_the_words_of_the_pages_it_answers() {
     let full = Tools::new(
         "words-full",
-        &["systemctl", "apt-get", "dpkg-query", "journalctl"],
+        &[
+            "systemctl",
+            "apt-get",
+            "dpkg-query",
+            "journalctl",
+            "netplan",
+        ],
     );
     assert_linux_host(
         &full,
         &[
             ("cap_logs", "stored,query,stream"),
+            ("cap_network", "list,action"),
             ("cap_packages", "list,action"),
             ("cap_services", "list,action"),
             ("log_backend", "journalctl"),
+            ("network_action_backend", "netplan"),
             ("package_backend", "apt-get"),
             ("service_backend", "systemd"),
         ],
         &[
             "journal.query",
+            "network.action",
             "package.action",
             "package.list",
             "service.action",
             "service.list",
         ],
     );
-    let rpm_only = Tools::new("words-rpm", &["rpm"]);
+    let rpm_only = Tools::new("words-rpm", &["rpm", "nmcli"]);
     assert_linux_host(
         &rpm_only,
         &[
             ("cap_logs", "stored"),
+            ("cap_network", "list,action"),
             ("cap_packages", "list"),
             ("log_backend", "none"),
+            ("network_action_backend", "nmcli"),
             ("package_backend", "rpm"),
             ("service_backend", "none"),
         ],
-        &["package.list"],
+        &["network.action", "package.list"],
     );
     let bare = Tools::new("words-bare", &[]);
     assert_linux_host(
         &bare,
         &[
             ("cap_logs", "stored"),
+            ("cap_network", "list"),
             ("log_backend", "none"),
+            ("network_action_backend", "none"),
             ("package_backend", "none"),
             ("service_backend", "none"),
         ],

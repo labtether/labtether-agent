@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use labtether_agent_config::Secret;
 use labtether_protocol::{
     ConnectorInfo, MSG_ALERT_NOTIFY, MSG_CONFIG_UPDATE, MSG_ENROLLMENT_APPROVED,
     MSG_ENROLLMENT_CHALLENGE, MSG_ENROLLMENT_REJECTED, MSG_PING, Message,
@@ -34,6 +35,7 @@ pub type Work = Arc<dyn Fn(&Message) -> Option<Message> + Send + Sync>;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RequestContext {
     pub asset_id: String,
+    pub token: Option<Secret>,
 }
 
 /// A handler run on a worker thread that also receives [`RequestContext`].

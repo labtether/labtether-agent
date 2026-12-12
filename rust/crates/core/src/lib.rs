@@ -20,7 +20,7 @@ pub mod dispatch;
 pub mod enroll;
 mod features;
 mod flow;
-mod fsutil;
+pub mod fsutil;
 mod handlers;
 pub mod heartbeat;
 pub mod identity;

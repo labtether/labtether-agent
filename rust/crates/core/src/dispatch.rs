@@ -122,8 +122,10 @@ fn start_work(kind: &str, work: &ContextWork, message: &Message, context: &Conte
     let work = work.clone();
     let message = message.clone();
     let outbox = context.outbox.clone();
+    let snapshot = context.agent.identity.snapshot();
     let request_ctx = RequestContext {
-        asset_id: context.agent.asset_id(),
+        asset_id: snapshot.asset_id,
+        token: snapshot.token,
     };
     let started = context.agent.workers.try_spawn(kind, move || {
         if outbox.is_closed() {

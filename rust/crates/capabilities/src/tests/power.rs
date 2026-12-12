@@ -53,6 +53,7 @@ fn valid_msg(asset_id: &str, action: &str) -> Message {
 fn ctx(asset_id: &str) -> RequestContext {
     RequestContext {
         asset_id: asset_id.to_owned(),
+        ..RequestContext::default()
     }
 }
 
