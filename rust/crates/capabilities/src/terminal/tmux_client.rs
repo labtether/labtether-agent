@@ -58,6 +58,7 @@ impl TmuxReply {
 }
 
 type ReplyCallback = Box<dyn FnOnce(TmuxReply) + Send>;
+pub type NotifyCallback = Box<dyn FnMut(&[u8]) + Send>;
 
 struct PendingReply {
     want: usize,
@@ -88,7 +89,7 @@ impl TmuxControlClient {
     pub fn start(
         policy: &CommandPolicy,
         request: &RunRequest,
-        notify: Box<dyn FnMut(&[u8]) + Send>,
+        notify: NotifyCallback,
         ended: Box<dyn FnOnce() + Send>,
     ) -> Result<Arc<Self>, RunError> {
         let mut child = policy.start_piped(request)?;
@@ -240,7 +241,7 @@ impl TmuxControlClient {
         &self,
         mut stdout: ChildStdout,
         cancel_rx: PipeReader,
-        mut notify: Box<dyn FnMut(&[u8]) + Send>,
+        mut notify: NotifyCallback,
         ended: Box<dyn FnOnce() + Send>,
     ) {
         let mut reader = LineReader::new();

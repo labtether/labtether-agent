@@ -25,7 +25,9 @@ use crate::remote_command::{MAX_COMMAND_OUTPUT_BYTES, remote_command_timeout};
 
 use super::stream_input::StreamInputWriter;
 use super::tmux_protocol::tmux_start_args;
-use super::tmux_start::{TmuxControlStartError, start_tmux_control_terminal};
+use super::tmux_start::{
+    TmuxControlStartError, TmuxControlStartOptions, start_tmux_control_terminal,
+};
 use super::tmux_terminal::TmuxControlTerminal;
 
 pub const TERMINAL_OUTPUT_CHUNK_BYTES: usize = 4096;
@@ -141,16 +143,16 @@ pub fn start_backend(
     if req.use_tmux && !req.tmux_session.is_empty() {
         if let Ok(tmux_path_buf) = look_path("tmux", policy.search_path()) {
             let tmux_path = tmux_path_buf.to_string_lossy().into_owned();
-            match start_tmux_control_terminal(
-                policy,
-                &tmux_path,
-                &req.tmux_session,
-                &start_dir,
+            let opts = TmuxControlStartOptions {
+                tmux_path: &tmux_path,
+                session: &req.tmux_session,
+                dir: &start_dir,
                 cols,
                 rows,
-                tmux_env,
+                extra_env: tmux_env,
                 cancelled,
-            ) {
+            };
+            match start_tmux_control_terminal(policy, &opts) {
                 Ok(started) => {
                     let client = Arc::clone(&started.client);
                     return Ok(StartedBackend {

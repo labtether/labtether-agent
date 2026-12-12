@@ -61,10 +61,9 @@ pub fn tmux_guard_is_own(stamp: &[u8]) -> bool {
 pub fn tmux_output_line(line: &[u8]) -> Option<(&[u8], &[u8])> {
     let (rest, extended) = if let Some(r) = line.strip_prefix(b"%output ") {
         (r, false)
-    } else if let Some(r) = line.strip_prefix(b"%extended-output ") {
-        (r, true)
     } else {
-        return None;
+        let r = line.strip_prefix(b"%extended-output ")?;
+        (r, true)
     };
     let Some(space) = rest.iter().position(|&b| b == b' ') else {
         return (!extended).then_some((rest, b"".as_slice()));

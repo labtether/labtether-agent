@@ -45,18 +45,32 @@ pub struct StartedTmuxControl {
     pub drain_timeout: Duration,
 }
 
-/// Starts or attaches to `session` via `tmux -u -C`. On any error, kills any
-/// newly created placeholder session so the caller can safely fall back to PTY.
+type TmuxRunFn<'a> = &'a dyn Fn(&[String]) -> Result<String, (String, String)>;
+
+/// Options for starting or attaching to a tmux control-mode session.
+pub struct TmuxControlStartOptions<'a> {
+    pub tmux_path: &'a str,
+    pub session: &'a str,
+    pub dir: &'a str,
+    pub cols: u16,
+    pub rows: u16,
+    pub extra_env: &'a [(String, String)],
+    pub cancelled: &'a AtomicBool,
+}
+
+/// Starts or attaches to `opts.session` via `tmux -u -C`. On any error, kills
+/// any newly created placeholder session so the caller can safely fall back to PTY.
 pub fn start_tmux_control_terminal(
     policy: &CommandPolicy,
-    tmux_path: &str,
-    session: &str,
-    dir: &str,
-    cols: u16,
-    rows: u16,
-    extra_env: &[(String, String)],
-    cancelled: &AtomicBool,
+    opts: &TmuxControlStartOptions<'_>,
 ) -> Result<StartedTmuxControl, TmuxControlStartError> {
+    let tmux_path = opts.tmux_path;
+    let session = opts.session;
+    let dir = opts.dir;
+    let cols = opts.cols;
+    let rows = opts.rows;
+    let extra_env = opts.extra_env;
+    let cancelled = opts.cancelled;
     let mut env = vec![("TERM".to_owned(), TMUX_INNER_TERM.to_owned())];
     env.extend(extra_env.iter().cloned());
     let clean_dir = if dir.contains(['\r', '\n']) { "" } else { dir };
@@ -166,7 +180,7 @@ pub fn start_tmux_control_terminal(
 }
 
 fn tmux_create_session(
-    run: &dyn Fn(&[String]) -> Result<String, (String, String)>,
+    run: TmuxRunFn<'_>,
     session: &str,
     dir: &str,
     cols: u16,

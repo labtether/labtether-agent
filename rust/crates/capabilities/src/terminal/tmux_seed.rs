@@ -50,7 +50,6 @@ pub fn tmux_seed_command(pane: &str, cols: usize, rows: usize) -> String {
 
 #[derive(Debug, Clone, Default)]
 pub struct TmuxPaneState {
-    pub width: i32,
     pub height: i32,
     pub cursor_x: i32,
     pub cursor_y: i32,
@@ -136,7 +135,6 @@ pub fn parse_tmux_pane_state(line: &str) -> Result<TmuxPaneState, String> {
         return Err(format!("unreadable tmux pane state {line:?}"));
     }
     Ok(TmuxPaneState {
-        width,
         height,
         cursor_x,
         cursor_y,
@@ -175,9 +173,7 @@ pub struct TmuxSeedViews {
 pub fn tmux_seed_views_from_reply(
     mut reply: TmuxReply,
 ) -> Result<(TmuxPaneState, TmuxSeedViews), String> {
-    if let Err(err) = reply.err() {
-        return Err(err);
-    }
+    reply.err()?;
     if reply.blocks.len() != TMUX_SEED_COMMANDS {
         return Err(format!(
             "tmux answered {} of {} commands",
