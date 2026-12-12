@@ -63,6 +63,7 @@ impl Drop for Connection {
 
 impl EngineEndpoint {
     /// Creates a local Unix domain socket endpoint directly.
+    #[cfg(test)]
     pub fn unix(path: PathBuf) -> Self {
         let raw = path.display().to_string();
         Self::Unix { raw, path }

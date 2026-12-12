@@ -79,6 +79,7 @@ fn send(sender: &dyn HubSender, kind: &str, payload: &impl Serialize) -> Result<
 }
 
 impl Inventory {
+    #[cfg(test)]
     pub fn new(memory: ComposeMemory) -> Self {
         Self::with_compose_contract(memory, None)
     }
