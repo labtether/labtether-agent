@@ -30,7 +30,7 @@ mod logs;
 #[cfg(target_os = "linux")]
 mod power;
 #[cfg(target_os = "linux")]
-mod processes;
+mod process_kill;
 #[cfg(target_os = "linux")]
 mod services;
 #[cfg(target_os = "linux")]
