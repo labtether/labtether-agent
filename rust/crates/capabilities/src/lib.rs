@@ -56,6 +56,8 @@ mod remote_command;
 #[cfg(target_os = "linux")]
 mod services;
 #[cfg(target_os = "linux")]
+mod settings;
+#[cfg(target_os = "linux")]
 mod ssh_keys;
 #[cfg(target_os = "linux")]
 mod tailscale;
@@ -70,6 +72,8 @@ use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
 
 pub use commands::Commands;
+#[cfg(target_os = "linux")]
+pub use docker::test_endpoint as test_docker_endpoint;
 
 /// One registration function per page, in no particular order.
 pub const PAGES: &[fn(&mut Features, &Settings)] = &[
@@ -79,8 +83,6 @@ pub const PAGES: &[fn(&mut Features, &Settings)] = &[
     processes::register,
     #[cfg(target_os = "linux")]
     connectors::register,
-    #[cfg(target_os = "linux")]
-    files::register,
     #[cfg(target_os = "linux")]
     ssh_keys::register,
     #[cfg(target_os = "linux")]
@@ -95,12 +97,21 @@ fn containers(features: &mut Features, settings: &Settings, commands: &Commands)
     webservices::register(features, settings, docker);
 }
 
+/// The Files page, then Runtime Settings, which updates `files_root_mode`
+/// live on the Files manager when pushed by the Hub.
+#[cfg(target_os = "linux")]
+fn files_and_settings(features: &mut Features, settings: &Settings, commands: &Commands) {
+    let manager = files::register(features, settings);
+    settings::register(features, settings, commands, manager);
+}
+
 /// The pages that start programs, each given the command rules. Linux
 /// only: the macOS edition starts no program.
 #[cfg(target_os = "linux")]
 pub const COMMAND_PAGES: &[fn(&mut Features, &Settings, &Commands)] = &[
     containers,
     cron::register,
+    files_and_settings,
     logs::register,
     network::register_actions,
     packages::register,

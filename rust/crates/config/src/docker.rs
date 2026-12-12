@@ -37,11 +37,19 @@ pub enum DockerMode {
 }
 
 impl DockerMode {
-    fn parse(raw: &str) -> Self {
+    pub fn parse(raw: &str) -> Self {
         match raw.trim().to_lowercase().as_str() {
             "false" => Self::Off,
             "true" => Self::On,
             _ => Self::Auto,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::On => "true",
+            Self::Off => "false",
         }
     }
 }

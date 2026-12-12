@@ -16,6 +16,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agent_settings;
+mod agent_settings_validate;
+mod agent_settings_values;
 pub mod command_security;
 pub mod docker;
 mod env;
@@ -24,12 +27,14 @@ pub mod gopath;
 pub mod gourl;
 pub mod local_api;
 mod secret;
-mod settings_file;
+pub mod settings_file;
 pub mod urls;
 pub mod web_lan_scan;
 pub mod web_proxy;
 pub mod web_services;
+pub mod webrtc;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -43,6 +48,7 @@ use urls::UrlKind;
 pub use web_lan_scan::LanScanSettings;
 pub use web_proxy::{OutboundSettings, ProxySettings};
 pub use web_services::{PortScanSettings, WebServiceSettings};
+pub use webrtc::WebRtcSettings;
 
 /// Where the Go agent keeps its state on Linux.
 pub const DEFAULT_STATE_DIR: &str = "/etc/labtether";
@@ -73,6 +79,15 @@ impl LogLevel {
             "warn" => Some(Self::Warn),
             "error" => Some(Self::Error),
             _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warn => "warn",
+            Self::Info => "info",
+            Self::Debug => "debug",
         }
     }
 }
@@ -163,6 +178,11 @@ pub struct Settings {
     /// The web service discovery interval and Docker source (Linux only
     /// reads them).
     pub web_services: WebServiceSettings,
+    /// WebRTC and capture settings.
+    pub webrtc: WebRtcSettings,
+    /// Hub-managed setting keys chosen via install-time environment variables
+    /// (or low-power mode). Hub pushes skip these keys.
+    pub env_pinned_settings: BTreeSet<String>,
     /// Variables an app sets that this agent does not use, when set.
     pub ignored_app_variables: Vec<&'static str>,
 }
@@ -171,6 +191,11 @@ impl Settings {
     /// The folder that holds the token and the agent's other state files.
     pub fn state_dir(&self) -> &Path {
         self.token_file.parent().unwrap_or_else(|| Path::new("."))
+    }
+
+    /// True when `key` was pinned by install-time environment variables.
+    pub fn setting_pinned(&self, key: &str) -> bool {
+        self.env_pinned_settings.contains(key)
     }
 }
 
@@ -323,12 +348,15 @@ pub fn load(env: &Environment, host: &HostFacts) -> Result<Loaded, ConfigError> 
         .map(str::to_ascii_lowercase)
         .filter(|mode| matches!(mode.as_str(), "home" | "full"));
     let mut files_root_mode = files_root_env.clone().unwrap_or_else(|| "home".to_owned());
+    let mut allow_remote_overrides = remote_overrides(env);
     let mut file_docker = docker::FileDocker::default();
     let mut file_services = web_services::FileServices::default();
+    let mut file_webrtc = webrtc::FileWebRtc::default();
     match settings_file::load(&settings_file) {
         Ok(file) => {
             file_docker = file.docker;
             file_services = file.services;
+            file_webrtc = file.webrtc;
             if let (Some(mode), None) = (file.files_root_mode, files_root_env.as_ref()) {
                 files_root_mode = mode;
             }
@@ -337,6 +365,9 @@ pub fn load(env: &Environment, host: &HostFacts) -> Result<Loaded, ConfigError> 
             }
             if let Some(skip) = file.tls_skip_verify {
                 tls.skip_verify = skip;
+            }
+            if let Some(allow) = file.allow_remote_overrides {
+                allow_remote_overrides = allow;
             }
             if let (Some(seconds), false) = (file.heartbeat_interval_sec, heartbeat_pinned) {
                 heartbeat_interval = Duration::from_secs(seconds);
@@ -406,7 +437,7 @@ pub fn load(env: &Environment, host: &HostFacts) -> Result<Loaded, ConfigError> 
         collect_interval,
         heartbeat_pinned,
         collect_pinned,
-        allow_remote_overrides: remote_overrides(env),
+        allow_remote_overrides,
         search_path: env.get_or("PATH", "").to_owned(),
         log_level,
         command_security,
@@ -420,6 +451,8 @@ pub fn load(env: &Environment, host: &HostFacts) -> Result<Loaded, ConfigError> 
         files_root_mode,
         docker: docker::load(env, &file_docker, low_power),
         web_services: web_services::load(env, &file_services, low_power),
+        webrtc: webrtc::load(env, &file_webrtc),
+        env_pinned_settings: agent_settings::env_pinned_settings(env),
         ignored_app_variables: local_api::ignored_variables_set(env),
     };
     Ok(Loaded { settings, warnings })
@@ -443,6 +476,8 @@ pub fn parse_log_sanitize_max_len(env: &Environment) -> usize {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_agent_settings;
 #[cfg(test)]
 mod tests_docker;
 #[cfg(test)]

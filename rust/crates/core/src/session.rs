@@ -117,6 +117,29 @@ fn handle_text(
     }
 }
 
+/// Non-blocking [`ReplySink`] passed to [`crate::Features::on_connect`] hooks,
+/// which run on the single-threaded connection task and must never block the
+/// writer task.
+struct ConnectSink(Outbox);
+
+impl crate::outbox::ReplySink for ConnectSink {
+    fn send(&self, message: &Message) -> Result<(), crate::outbox::SendError> {
+        self.0.send(message)
+    }
+
+    fn try_send(&self, message: &Message) -> Result<(), crate::outbox::SendError> {
+        self.0.send(message)
+    }
+
+    fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    fn to_arc(&self) -> Arc<dyn crate::outbox::ReplySink> {
+        Arc::new(self.0.clone())
+    }
+}
+
 /// Runs one connection until it ends.
 pub async fn run(
     agent: &Agent,
@@ -139,6 +162,15 @@ pub async fn run(
     ));
     if !connection.pending_enrollment {
         agent.link.send_replace(Some(outbox.clone()));
+        let snapshot = agent.identity.snapshot();
+        let connect_ctx = crate::features::RequestContext {
+            asset_id: snapshot.asset_id,
+            token: snapshot.token,
+            fingerprint: agent.device.fingerprint.clone(),
+            intervals: Some(Arc::clone(&agent.intervals)),
+        };
+        let connect_sink = ConnectSink(outbox.clone());
+        agent.features.notify_connect(&connect_ctx, &connect_sink);
     }
     let mut registry = handlers::registry(&agent.features);
     let context = Context {

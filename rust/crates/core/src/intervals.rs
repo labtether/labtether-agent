@@ -165,6 +165,42 @@ impl IntervalControl {
         }
     }
 
+    /// Current effective collect interval in whole seconds.
+    pub fn effective_collect_sec(&self) -> i64 {
+        seconds(self.lock().current().collect)
+    }
+
+    /// Current effective heartbeat interval in whole seconds.
+    pub fn effective_heartbeat_sec(&self) -> i64 {
+        seconds(self.lock().current().heartbeat)
+    }
+
+    /// Applies validated intervals pushed via `agent.settings.apply`: updates
+    /// both override and base values, wakes the telemetry loops, and persists
+    /// `applied-config.json`.
+    pub fn set_from_settings(&self, collect_sec: Option<i64>, heartbeat_sec: Option<i64>) {
+        let mut state = self.lock();
+        let mut changed = false;
+        if let Some(value) = collect_sec
+            && COLLECT_RANGE.contains(&value)
+        {
+            state.collect_override = value;
+            state.base.collect = Duration::from_secs(value as u64);
+            changed = true;
+        }
+        if let Some(value) = heartbeat_sec
+            && HEARTBEAT_RANGE.contains(&value)
+        {
+            state.heartbeat_override = value;
+            state.base.heartbeat = Duration::from_secs(value as u64);
+            changed = true;
+        }
+        if changed {
+            self.sender.send_replace(state.current());
+            save(&self.file, state.collect_override, state.heartbeat_override);
+        }
+    }
+
     /// Applies a Hub update and returns the reply.
     pub fn apply(&self, update: &ConfigUpdateData) -> ConfigAppliedData {
         if !self.allow_remote {
