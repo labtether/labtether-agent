@@ -12,10 +12,11 @@ use super::engine::{Reply, StandIn};
 use super::{FixtureEngine, Folder, Recorder, TESTDATA, body, compact, normalize, scenario};
 use crate::docker::compose_memory::{ComposeMemory, FILE_NAME};
 use crate::docker::discovery::{Inventory, RoundError};
-use crate::docker::engine::{Blocking, EngineApi, EngineError, Socket};
+use crate::docker::engine::{Blocking, EngineApi, EngineError};
 use crate::docker::events;
 use crate::docker::schedule::{Trigger, Triggers};
 use crate::docker::stats::Sampler;
+use crate::docker::transport::EngineEndpoint;
 
 fn outcome(result: Result<bool, RoundError>) -> (bool, bool) {
     match result {
@@ -47,7 +48,7 @@ fn forward_events(scenario_dir: &std::path::Path, hub: &Recorder, want: usize) {
         vec![("/events".into(), Reply::chunks(stream, 7, true))],
     );
     let stop = Stop::new();
-    let blocking = Blocking::new(Socket(engine.socket.clone()), &stop).unwrap();
+    let blocking = Blocking::new(EngineEndpoint::unix(engine.socket.clone()), &stop).unwrap();
     let (discovery, stats) = (Triggers::<Trigger>::new(32), Triggers::<()>::new(4));
     std::thread::scope(|scope| {
         scope.spawn(|| events::run(&blocking, hub, &stop, &discovery, &stats));

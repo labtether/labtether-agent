@@ -78,8 +78,6 @@ pub const PAGES: &[fn(&mut Features, &Settings)] = &[
     #[cfg(target_os = "linux")]
     processes::register,
     #[cfg(target_os = "linux")]
-    containers,
-    #[cfg(target_os = "linux")]
     connectors::register,
     #[cfg(target_os = "linux")]
     files::register,
@@ -92,8 +90,8 @@ pub const PAGES: &[fn(&mut Features, &Settings)] = &[
 /// The Docker page, then the web service page, which lists containers
 /// through the Docker page's engine when that one runs.
 #[cfg(target_os = "linux")]
-fn containers(features: &mut Features, settings: &Settings) {
-    let docker = docker::register(features, settings);
+fn containers(features: &mut Features, settings: &Settings, commands: &Commands) {
+    let docker = docker::register(features, settings, commands);
     webservices::register(features, settings, docker);
 }
 
@@ -101,6 +99,7 @@ fn containers(features: &mut Features, settings: &Settings) {
 /// only: the macOS edition starts no program.
 #[cfg(target_os = "linux")]
 pub const COMMAND_PAGES: &[fn(&mut Features, &Settings, &Commands)] = &[
+    containers,
     cron::register,
     logs::register,
     network::register_actions,

@@ -89,6 +89,67 @@ pub fn validate(tls: &TlsSettings) -> Result<(), TlsError> {
     Ok(())
 }
 
+/// Loads the host's native system root certificates.
+pub fn system_root_certs() -> Vec<CertificateDer<'static>> {
+    let native = rustls_native_certs::load_native_certs();
+    if !native.errors.is_empty() {
+        log::warn!(
+            "some system CA certificates could not be loaded ({} errors)",
+            native.errors.len()
+        );
+    }
+    native.certs
+}
+
+/// Builds a verified TLS client configuration trusting exactly `certs`.
+pub fn client_config_for_roots(
+    certs: &[CertificateDer<'static>],
+) -> Result<Arc<ClientConfig>, TlsError> {
+    let mut roots = RootCertStore::empty();
+    let _ = roots.add_parsable_certificates(certs.iter().cloned());
+    let config = ClientConfig::builder_with_provider(provider())
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+/// Returns the DER bytes of each trust anchor in `candidates` that verifies
+/// `peer_chain` for `server_name` right now, matching Go's
+/// `response.TLS.VerifiedChains[i][len-1]` root anchor selection.
+pub fn verified_root_certs(
+    candidates: &[CertificateDer<'static>],
+    peer_chain: &[CertificateDer<'_>],
+    server_name: &ServerName<'_>,
+) -> Vec<Vec<u8>> {
+    let Some((end_entity, intermediates)) = peer_chain.split_first() else {
+        return Vec::new();
+    };
+    let prov = provider();
+    let now = UnixTime::now();
+    let mut matched = Vec::new();
+    for root in candidates {
+        let mut store = RootCertStore::empty();
+        if store.add(root.clone()).is_err() {
+            continue;
+        }
+        let Ok(verifier) = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            Arc::new(store),
+            prov.clone(),
+        )
+        .build() else {
+            continue;
+        };
+        if verifier
+            .verify_server_cert(end_entity, intermediates, server_name, &[], now)
+            .is_ok()
+        {
+            matched.push(root.as_ref().to_vec());
+        }
+    }
+    matched
+}
+
 fn system_roots_and_ca(tls: &TlsSettings) -> RootCertStore {
     let mut roots = RootCertStore::empty();
     let native = rustls_native_certs::load_native_certs();

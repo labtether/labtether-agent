@@ -54,6 +54,8 @@ pub struct RunRequest {
     /// Variables set for this command on top of the sanitized environment;
     /// a name already there gets this value. Empty by default.
     pub env_overrides: Vec<(String, String)>,
+    /// Working directory for the started command. `None` inherits the agent's.
+    pub current_dir: Option<PathBuf>,
 }
 
 impl RunRequest {
@@ -70,6 +72,7 @@ impl RunRequest {
             timeout: None,
             wait_delay: Some(DEFAULT_WAIT_DELAY),
             env_overrides: Vec::new(),
+            current_dir: None,
         }
     }
 }
@@ -211,6 +214,9 @@ impl CommandPolicy {
             )
             .stdin(Stdio::null())
             .process_group(0);
+        if let Some(dir) = &request.current_dir {
+            command.current_dir(dir);
+        }
         Ok(command)
     }
 

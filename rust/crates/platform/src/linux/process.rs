@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 use rustix::process::{
-    Pid, Signal, WaitId, WaitIdOptions, getuid, kill_process as sys_kill, kill_process_group,
-    waitid,
+    Pid, Signal, WaitId, WaitIdOptions, geteuid, getuid, kill_process as sys_kill,
+    kill_process_group, waitid,
 };
 
 fn to_pid(raw: u32) -> io::Result<Pid> {
@@ -102,6 +102,11 @@ pub fn wait_readable(pipe: BorrowedFd<'_>, cancel: BorrowedFd<'_>) -> io::Result
             return Ok(Readiness::Data);
         }
     }
+}
+
+/// Returns the current effective user ID (`geteuid`).
+pub fn current_euid() -> u32 {
+    geteuid().as_raw()
 }
 
 /// Returns `(username, home_dir)` for the current real user on Linux by

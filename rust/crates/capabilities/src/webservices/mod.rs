@@ -55,8 +55,9 @@ use labtether_agent_core::{Features, HubSender, Stop};
 use labtether_agent_platform::{netid, netlink};
 use labtether_protocol::MSG_WEBSERVICE_SYNC;
 
-use crate::docker::engine::{Blocking, EngineApi, Socket};
+use crate::docker::engine::{Blocking, EngineApi};
 use crate::docker::schedule::Ticker;
+use crate::docker::transport::EngineEndpoint;
 use client::{HttpProber, TIMEOUT};
 use cycle::{Collector, Runner};
 use proxy::Providers;
@@ -82,7 +83,7 @@ fn host_ip() -> String {
 /// Adds the producer and the sync handler. `docker` is the engine's
 /// socket when the Docker collector runs (Go hands the web service
 /// collector the Docker collector only then).
-pub fn register(features: &mut Features, settings: &Settings, docker: Option<Socket>) {
+pub fn register(features: &mut Features, settings: &Settings, docker: Option<EngineEndpoint>) {
     let config = settings.web_services.clone();
     let name = settings.name.clone();
     let requests = Arc::new(Requests::default());
@@ -100,7 +101,7 @@ fn run(
     sender: &dyn HubSender,
     stop: &Stop,
     config: &WebServiceSettings,
-    docker: Option<Socket>,
+    docker: Option<EngineEndpoint>,
     name: &str,
     requests: &Arc<Requests>,
 ) {

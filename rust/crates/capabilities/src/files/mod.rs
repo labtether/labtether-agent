@@ -37,6 +37,10 @@ use self::scope::{
 };
 use self::upload_queue::{FILE_WRITE_QUEUE_CAPACITY, FILE_WRITE_QUEUE_WAIT, UploadTable};
 
+pub(crate) fn clean_path_for_docker(path: &str) -> String {
+    scope::clean_path(path)
+}
+
 const MAX_FILE_LIST_ENTRIES: usize = 5_000;
 const MAX_FILE_LIST_SCANNED: usize = 20_000;
 const MAX_FILE_LIST_READ_BATCH: usize = 256;

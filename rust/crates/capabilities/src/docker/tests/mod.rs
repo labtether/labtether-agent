@@ -8,7 +8,9 @@
 mod connector;
 mod engine;
 mod events;
+mod management;
 mod scenario;
+mod sessions;
 mod stats;
 
 use std::cell::RefCell;

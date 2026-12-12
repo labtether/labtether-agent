@@ -239,6 +239,11 @@ pub trait ReplySink: Send + Sync {
 
     /// True once the connection has closed.
     fn is_closed(&self) -> bool;
+
+    /// Clones a connection-scoped handle for background session streams
+    /// (`docker.logs.start`, `docker.exec.start`, terminal/desktop sessions)
+    /// without holding a request worker slot.
+    fn to_arc(&self) -> Arc<dyn ReplySink>;
 }
 
 impl ReplySink for Outbox {
@@ -252,5 +257,9 @@ impl ReplySink for Outbox {
 
     fn is_closed(&self) -> bool {
         self.is_closed()
+    }
+
+    fn to_arc(&self) -> Arc<dyn ReplySink> {
+        Arc::new(self.clone())
     }
 }

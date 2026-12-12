@@ -1,50 +1,57 @@
-//! Docker on Linux, the read-only half of the Go agent's Docker support
-//! (`internal/agentcore/docker`): the inventory, its deltas, container
-//! stats and engine events, sent without being asked
-//! (`docker.discovery`, `docker.discovery.delta`, `docker.stats`,
-//! `docker.events`), and the Docker endpoint in each heartbeat's
-//! `connectors`, which the Hub reads to set up its Docker collector for
-//! the device.
+//! Docker on Linux: inventory, deltas, container stats, engine events,
+//! container lifecycle actions, Compose v1/v2 actions + deploy, interactive
+//! endpoint testing, live container log streaming, and hijacked container exec
+//! over Unix sockets or outbound-policy-validated HTTP(S)/TLS endpoints.
 //!
-//! None of these is a request, so the page registers no handler and
-//! advertises no `cap_*` word: the Hub's rule has none for the inventory,
-//! and `cap_docker=manage` (container and Compose actions, exec, logs, the
-//! endpoint test) is not advertised, so the Hub refuses those requests
-//! itself. The discovery leaves out Go's Compose action version for the
-//! same reason.
-//!
-//! Started as Go's `run.go` starts the collector: off when the mode is
-//! `false`; otherwise the endpoint is checked once at start (it exists and
-//! `GET /_ping` answers within 5 s), and the collector runs only when it
-//! answered. The heartbeat lists the endpoint when it answered at the last
-//! check (every 60 s, 4 s each) or when the mode is `true`. This agent
-//! reads Docker only over a Unix socket: an http(s) endpoint, which the Go
-//! agent supports, is reported and left unread.
+//! Ported from Go's `internal/agentcore/docker` and
+//! `internal/agentcore/docker_endpoint_test_handler.go`.
 
+mod actions;
 mod compose;
+mod compose_actions;
+mod compose_deploy;
 mod compose_memory;
+mod compose_tls;
 mod discovery;
+mod endpoint_test;
 pub(crate) mod engine;
+mod engine_ops;
 mod events;
+mod exec;
 mod inventory;
+mod log_decode;
+mod logs;
 pub(crate) mod raw;
 pub(crate) mod schedule;
 mod stats;
+pub(crate) mod transport;
+mod transport_stream;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use labtether_agent_config::docker::trim_unix_scheme;
 use labtether_agent_config::{DockerMode, Settings};
 use labtether_agent_core::{Features, HubSender, Stop};
-use labtether_protocol::ConnectorInfo;
+use labtether_agent_security::outbound::Outbound;
+use labtether_protocol::{
+    ConnectorInfo, DockerActionData, DockerComposeActionData, MSG_DOCKER_ACTION,
+    MSG_DOCKER_ACTION_RESULT, MSG_DOCKER_COMPOSE_ACTION, MSG_DOCKER_COMPOSE_ACTION_V2,
+    MSG_DOCKER_COMPOSE_RESULT, MSG_DOCKER_ENDPOINT_TEST, MSG_DOCKER_EXEC_CLOSE,
+    MSG_DOCKER_EXEC_INPUT, MSG_DOCKER_EXEC_RESIZE, MSG_DOCKER_EXEC_START, MSG_DOCKER_LOGS_START,
+    MSG_DOCKER_LOGS_STOP,
+};
 
+use crate::Commands;
+use compose_actions::{compose_wire_contract, handle_compose_action};
 use compose_memory::ComposeMemory;
 use discovery::Inventory;
-use engine::{Blocking, Socket};
-use schedule::{DISCOVERY_QUEUE, STATS_QUEUE, Trigger, Triggers};
+use endpoint_test::EndpointTester;
+use engine::Blocking;
+use exec::DockerExecManager;
+use logs::DockerLogManager;
+use schedule::{DISCOVERY_QUEUE, STATS_QUEUE, Trigger, Triggers, queue_discovery};
+use transport::EngineEndpoint;
 
 /// The producers' names.
 pub const DISCOVERY: &str = "docker-discovery";
@@ -57,12 +64,6 @@ pub const CONNECTOR: &str = "docker-connector";
 const START_CHECK: Duration = Duration::from_secs(5);
 const CONNECTOR_CHECK: Duration = Duration::from_secs(4);
 const CONNECTOR_AGE: Duration = Duration::from_secs(60);
-
-/// The endpoint's Unix socket path, if it names one.
-fn socket_path(endpoint: &str) -> Option<PathBuf> {
-    let path = trim_unix_scheme(endpoint).unwrap_or(endpoint.trim());
-    path.starts_with('/').then(|| PathBuf::from(path))
-}
 
 /// Go's `connectorDockerEndpointForMetadata`.
 fn metadata_endpoint(endpoint: &str) -> String {
@@ -77,24 +78,21 @@ fn metadata_endpoint(endpoint: &str) -> String {
 /// The heartbeat's Docker entry and its last check.
 struct Connector {
     mode: DockerMode,
-    endpoint: String,
-    socket: Option<Socket>,
+    endpoint_label: String,
+    target: Option<EngineEndpoint>,
     reachable: AtomicBool,
 }
 
 impl Connector {
-    /// Go's `dockerEndpointReachable` and `IsAvailable`: the socket file
-    /// exists and `GET /_ping` answers within `limit`.
     fn check(&self, limit: Duration) -> bool {
         let reachable = self
-            .socket
+            .target
             .as_ref()
-            .is_some_and(|socket| socket.0.exists() && engine::ping(socket, limit));
+            .is_some_and(|target| target.exists_if_unix() && engine::ping(target, limit));
         self.reachable.store(reachable, Ordering::Relaxed);
         reachable
     }
 
-    /// Go's `discoverConnectors`, Docker part.
     fn list(&self) -> Vec<ConnectorInfo> {
         let reachable = self.reachable.load(Ordering::Relaxed);
         if !reachable && self.mode != DockerMode::On {
@@ -102,15 +100,15 @@ impl Connector {
         }
         vec![ConnectorInfo {
             r#type: "docker".to_owned(),
-            endpoint: self.endpoint.clone(),
+            endpoint: self.endpoint_label.clone(),
             reachable,
         }]
     }
 }
 
-/// The state the collector's threads share.
+/// The state shared by the collector threads and Docker request handlers.
 struct Collector {
-    socket: Socket,
+    endpoint: EngineEndpoint,
     interval: Duration,
     inventory: Inventory,
     discovery: Triggers<Trigger>,
@@ -118,38 +116,58 @@ struct Collector {
 }
 
 impl Collector {
-    /// A thread's engine; `None` (logged) when its runtime cannot start.
     fn engine(&self, stop: &Stop, name: &str) -> Option<Blocking> {
-        Blocking::new(self.socket.clone(), stop)
+        Blocking::new(self.endpoint.clone(), stop)
             .map_err(|error| log::error!("{name}: could not start: {error}"))
             .ok()
     }
+
+    fn refresh_soon(&self) {
+        queue_discovery(
+            &self.discovery,
+            Trigger {
+                full: true,
+                immediate: true,
+            },
+        );
+        self.stats.push(());
+    }
 }
 
-/// Adds the page; returns the engine's socket when the collector runs (the
-/// web service page lists containers through it then, as Go's).
-pub fn register(features: &mut Features, settings: &Settings) -> Option<Socket> {
+/// Registers the Docker page (producers, heartbeat connector, and all 10
+/// `cap_docker=manage` handlers when Docker is available at start). Returns
+/// the active endpoint when the collector runs, for the web service page.
+pub fn register(
+    features: &mut Features,
+    settings: &Settings,
+    commands: &Commands,
+) -> Option<EngineEndpoint> {
     let docker = &settings.docker;
     let name = &settings.name;
     if docker.mode == DockerMode::Off {
         log::info!("{name}: Docker collector disabled by configuration");
         return None;
     }
-    let socket = socket_path(&docker.endpoint).map(Socket);
-    if socket.is_none() {
-        log::info!(
-            "{name}: Docker endpoint {} is not a Unix socket; this agent reads Docker only over a Unix socket",
-            docker.endpoint
-        );
-    }
+
+    let outbound = Outbound::new(&settings.web_services.proxy.outbound);
+    let target = match EngineEndpoint::parse(&docker.endpoint, &outbound) {
+        Ok(ep) => Some(ep),
+        Err(err) => {
+            log::info!(
+                "{name}: Docker endpoint {} could not be configured: {err}",
+                docker.endpoint
+            );
+            None
+        }
+    };
+
     let connector = Arc::new(Connector {
         mode: docker.mode,
-        endpoint: metadata_endpoint(&docker.endpoint),
-        socket: socket.clone(),
+        endpoint_label: metadata_endpoint(&docker.endpoint),
+        target: target.clone(),
         reachable: AtomicBool::new(false),
     });
-    // At start, before the agent runs: off the async thread that builds
-    // the features, as each check has a runtime of its own.
+
     let available = std::thread::scope(|scope| {
         scope
             .spawn(|| connector.check(START_CHECK))
@@ -163,8 +181,9 @@ pub fn register(features: &mut Features, settings: &Settings) -> Option<Socket> 
             connector.check(CONNECTOR_CHECK);
         }
     });
-    let socket = match (available, socket) {
-        (true, Some(socket)) => socket,
+
+    let endpoint = match (available, target) {
+        (true, Some(endpoint)) => endpoint,
         _ if docker.mode == DockerMode::On => {
             log::info!(
                 "{name}: Docker collector explicitly enabled but endpoint unavailable: {}",
@@ -180,6 +199,7 @@ pub fn register(features: &mut Features, settings: &Settings) -> Option<Socket> 
             return None;
         }
     };
+
     let mode = if docker.mode == DockerMode::On {
         "true"
     } else {
@@ -189,18 +209,30 @@ pub fn register(features: &mut Features, settings: &Settings) -> Option<Socket> 
         "{name}: Docker collector enabled ({mode}): {}",
         docker.endpoint
     );
-    start_collector(features, settings, socket.clone());
-    Some(socket)
+    start_collector_and_handlers(features, settings, commands, outbound, endpoint.clone());
+    Some(endpoint)
 }
 
-fn start_collector(features: &mut Features, settings: &Settings, socket: Socket) {
+fn start_collector_and_handlers(
+    features: &mut Features,
+    settings: &Settings,
+    commands: &Commands,
+    outbound: Outbound,
+    endpoint: EngineEndpoint,
+) {
+    let contract = compose_wire_contract(&endpoint);
     let collector = Arc::new(Collector {
-        socket,
+        endpoint: endpoint.clone(),
         interval: settings.docker.discovery_interval,
-        inventory: Inventory::new(ComposeMemory::load(Some(settings.state_dir()))),
+        inventory: Inventory::with_compose_contract(
+            ComposeMemory::load(Some(settings.state_dir())),
+            contract,
+        ),
         discovery: Triggers::new(DISCOVERY_QUEUE),
         stats: Triggers::new(STATS_QUEUE),
     });
+
+    // Producers: discovery, stats, events.
     let shared = Arc::clone(&collector);
     features.on_start(DISCOVERY, move |sender: &dyn HubSender, stop: &Stop| {
         let Some(engine) = shared.engine(stop, DISCOVERY) else {
@@ -233,17 +265,109 @@ fn start_collector(features: &mut Features, settings: &Settings, socket: Socket)
             shared.interval,
         );
     });
+    let events_collector = Arc::clone(&collector);
     features.on_start(EVENTS, move |sender: &dyn HubSender, stop: &Stop| {
-        let Some(engine) = collector.engine(stop, EVENTS) else {
+        let Some(engine) = events_collector.engine(stop, EVENTS) else {
             return;
         };
         events::run(
             &engine,
             sender,
             stop,
-            &collector.discovery,
-            &collector.stats,
+            &events_collector.discovery,
+            &events_collector.stats,
         );
+    });
+
+    // All 10 `cap_docker=manage` request handlers.
+    register_handlers(features, commands, outbound, collector, endpoint);
+}
+
+fn register_handlers(
+    features: &mut Features,
+    commands: &Commands,
+    outbound: Outbound,
+    collector: Arc<Collector>,
+    endpoint: EngineEndpoint,
+) {
+    // 1. docker.action
+    let act_collector = Arc::clone(&collector);
+    features.on_request(
+        MSG_DOCKER_ACTION,
+        MSG_DOCKER_ACTION_RESULT,
+        |req: &DockerActionData| &req.request_id,
+        move |req| {
+            actions::handle_docker_action(&act_collector.endpoint, req, || {
+                act_collector.refresh_soon();
+            })
+        },
+    );
+
+    // 2 & 3. docker.compose.action and docker.compose.action.v2
+    for kind in [MSG_DOCKER_COMPOSE_ACTION, MSG_DOCKER_COMPOSE_ACTION_V2] {
+        let compose_collector = Arc::clone(&collector);
+        let policy = Arc::clone(&commands.policy);
+        features.on_request(
+            kind,
+            MSG_DOCKER_COMPOSE_RESULT,
+            |req: &DockerComposeActionData| &req.request_id,
+            move |req| {
+                handle_compose_action(
+                    kind,
+                    req,
+                    &compose_collector.endpoint,
+                    &compose_collector.inventory,
+                    &policy,
+                    None,
+                    || compose_collector.refresh_soon(),
+                )
+            },
+        );
+    }
+
+    // 4. docker.endpoint.test
+    let tester = EndpointTester::new(outbound);
+    features.on_message_with_context(MSG_DOCKER_ENDPOINT_TEST, move |msg, ctx| {
+        tester.handle(msg, ctx)
+    });
+
+    // 5 & 6. docker.logs.start / docker.logs.stop
+    let log_mgr = DockerLogManager::new(endpoint.clone());
+    let log_start = log_mgr.clone();
+    features.on_stream_message(MSG_DOCKER_LOGS_START, move |msg, _ctx, sink| {
+        log_start.handle_start(msg, sink);
+    });
+    let log_stop = log_mgr.clone();
+    features.on_message(MSG_DOCKER_LOGS_STOP, move |msg| {
+        log_stop.handle_stop(msg);
+        None
+    });
+
+    // 7..10. docker.exec.{start,input,resize,close}
+    let exec_mgr = DockerExecManager::new(endpoint);
+    let exec_start = exec_mgr.clone();
+    features.on_stream_message(MSG_DOCKER_EXEC_START, move |msg, _ctx, sink| {
+        exec_start.handle_start(msg, sink);
+    });
+    let exec_input = exec_mgr.clone();
+    features.on_message(MSG_DOCKER_EXEC_INPUT, move |msg| {
+        exec_input.handle_input(msg);
+        None
+    });
+    let exec_resize = exec_mgr.clone();
+    features.on_message(MSG_DOCKER_EXEC_RESIZE, move |msg| {
+        exec_resize.handle_resize(msg);
+        None
+    });
+    let exec_close = exec_mgr.clone();
+    features.on_message(MSG_DOCKER_EXEC_CLOSE, move |msg| {
+        exec_close.handle_close(msg);
+        None
+    });
+
+    features.on_disconnect(move || {
+        log_mgr.close_all();
+        exec_mgr.close_all();
     });
 }
 
