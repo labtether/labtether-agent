@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::proxy_api::TableApi;
 use super::{Recorder, Reply, TableProber};
+use crate::webservices::containers::make_service_id;
 use crate::webservices::cycle::{Collector, Runner};
 use crate::webservices::lan_scan::{
     candidate_ports, enumerate_hosts, known_endpoints, parse_cidrs,
@@ -294,18 +295,18 @@ fn lan_scan_cycle_matches_go_contract() {
     assert!(
         !services
             .iter()
-            .any(|s| s["id"] == "nas01:scan:127.0.0.3:18016")
+            .any(|s| s["id"] == make_service_id("nas01", "scan", "127.0.0.3:18016"))
     );
     assert!(
         !services
             .iter()
-            .any(|s| s["id"] == "nas01:scan:127.0.0.3:18017")
+            .any(|s| s["id"] == make_service_id("nas01", "scan", "127.0.0.3:18017"))
     );
 
     // Known registry port 8123 carries Go's Home Assistant metadata & LAN fields.
     let ha = services
         .iter()
-        .find(|s| s["id"] == "nas01:scan:127.0.0.2:8123")
+        .find(|s| s["id"] == make_service_id("nas01", "scan", "127.0.0.2:8123"))
         .unwrap();
     assert_eq!(ha["service_key"], "homeassistant");
     assert_eq!(ha["name"], "Home Assistant");
@@ -319,7 +320,7 @@ fn lan_scan_cycle_matches_go_contract() {
     // Unknown port 8443 uses Go's "Port N on HOST" naming and https URL.
     let tls_unknown = services
         .iter()
-        .find(|s| s["id"] == "nas01:scan:127.0.0.2:8443")
+        .find(|s| s["id"] == make_service_id("nas01", "scan", "127.0.0.2:8443"))
         .unwrap();
     assert_eq!(tls_unknown["name"], "Port 8443 on 127.0.0.2");
     assert_eq!(tls_unknown["url"], "https://127.0.0.2:8443");
