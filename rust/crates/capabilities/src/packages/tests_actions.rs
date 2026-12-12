@@ -220,7 +220,7 @@ fn package_action_runs_through_policy_and_bounds_output() {
     assert_eq!(id, "u1");
     assert_eq!(data["ok"], true);
     assert_eq!(data["reboot_required"], true);
-    assert_eq!(data["output"], "ran:update\nran:-y upgrade");
+    assert_eq!(data["output"], "ran:update\n\nran:-y upgrade");
     assert_eq!(bin.calls("apt-get").unwrap(), ["update", "-y upgrade"]);
 
     // Blocked manager never starts.
