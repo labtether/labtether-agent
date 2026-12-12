@@ -149,6 +149,7 @@ impl ScopedDir {
 
     fn fill_once(&mut self) -> io::Result<()> {
         loop {
+            let can_grow = self.buf.capacity() < DIR_BUF_MAX;
             let mut saw_inval = false;
             let mut got_eof = false;
             {
@@ -159,7 +160,7 @@ impl ScopedDir {
                             got_eof = true;
                             break;
                         }
-                        Some(Err(Errno::INVAL)) if self.buf.capacity() < DIR_BUF_MAX => {
+                        Some(Err(Errno::INVAL)) if can_grow => {
                             saw_inval = true;
                             break;
                         }
