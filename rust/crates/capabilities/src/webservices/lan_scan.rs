@@ -131,7 +131,7 @@ fn host_port_from_url(raw: &str) -> Option<(String, u16)> {
     if host.is_empty() {
         return None;
     }
-    let port = parse_port(parsed.port()).or_else(|| match parsed.scheme.as_str() {
+    let port = parse_port(parsed.port()).or(match parsed.scheme.as_str() {
         "http" => Some(80),
         "https" => Some(443),
         _ => None,
