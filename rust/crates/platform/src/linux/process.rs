@@ -6,11 +6,13 @@
 
 use std::io;
 use std::os::fd::BorrowedFd;
+use std::path::PathBuf;
 
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
 use rustix::process::{
-    Pid, Signal, WaitId, WaitIdOptions, kill_process as sys_kill, kill_process_group, waitid,
+    Pid, Signal, WaitId, WaitIdOptions, getuid, kill_process as sys_kill, kill_process_group,
+    waitid,
 };
 
 fn to_pid(raw: u32) -> io::Result<Pid> {
@@ -100,4 +102,48 @@ pub fn wait_readable(pipe: BorrowedFd<'_>, cancel: BorrowedFd<'_>) -> io::Result
             return Ok(Readiness::Data);
         }
     }
+}
+
+/// Returns `(username, home_dir)` for the current real user on Linux by
+/// matching `getuid()` against `/etc/passwd` (with `HOME` env taking priority
+/// for the home directory, matching Go's `os.UserHomeDir` + `user.Current`).
+pub fn current_user_account() -> (String, Option<PathBuf>) {
+    let uid = getuid().as_raw();
+    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let (username, passwd_home) = parse_passwd_for_uid(&passwd, uid);
+    let env_home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    (username, env_home.or(passwd_home))
+}
+
+fn parse_passwd_for_uid(passwd: &str, uid: u32) -> (String, Option<PathBuf>) {
+    for line in passwd.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split(':');
+        let Some(name) = fields.next() else {
+            continue;
+        };
+        let _pw = fields.next();
+        let Some(uid_str) = fields.next() else {
+            continue;
+        };
+        let Ok(parsed_uid) = uid_str.parse::<u32>() else {
+            continue;
+        };
+        if parsed_uid != uid {
+            continue;
+        }
+        let _gid = fields.next();
+        let _gecos = fields.next();
+        let home = fields
+            .next()
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from);
+        return (name.to_owned(), home);
+    }
+    (String::new(), None)
 }

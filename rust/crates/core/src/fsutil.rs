@@ -6,7 +6,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Mode for tokens, keys and enrollment state.
 pub const PRIVATE: u32 = 0o600;
@@ -30,7 +30,7 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
             "refusing an unsafe state folder",
         ));
     }
-    let (tmp_path, mut file) = create_temp(dir, mode)?;
+    let (tmp_path, mut file) = create_temp_file(dir, ".labtether-tmp-", mode)?;
     let result = (|| {
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.write_all(data)?;
@@ -44,11 +44,13 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     result
 }
 
-fn create_temp(dir: &Path, mode: u32) -> io::Result<(std::path::PathBuf, fs::File)> {
+/// Creates a uniquely named regular file in `dir` with `prefix` and `mode`
+/// (`O_CREAT | O_EXCL`, never following symlinks).
+pub fn create_temp_file(dir: &Path, prefix: &str, mode: u32) -> io::Result<(PathBuf, fs::File)> {
     for _ in 0..16 {
         let mut suffix = [0u8; 8];
         getrandom::fill(&mut suffix).map_err(|_| io::Error::other("no system randomness"))?;
-        let name = format!(".labtether-tmp-{}", data_encoding::HEXLOWER.encode(&suffix));
+        let name = format!("{prefix}{}", data_encoding::HEXLOWER.encode(&suffix));
         let tmp_path = dir.join(name);
         // create_new is O_CREAT|O_EXCL, which never follows a symlink.
         match OpenOptions::new()
@@ -65,6 +67,25 @@ fn create_temp(dir: &Path, mode: u32) -> io::Result<(std::path::PathBuf, fs::Fil
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
         "could not create a temporary file",
+    ))
+}
+
+/// Creates a uniquely named directory (mode 0700) inside `parent` with `prefix`.
+pub fn create_temp_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
+    for _ in 0..16 {
+        let mut suffix = [0u8; 8];
+        getrandom::fill(&mut suffix).map_err(|_| io::Error::other("no system randomness"))?;
+        let name = format!("{prefix}{}", data_encoding::HEXLOWER.encode(&suffix));
+        let path = parent.join(name);
+        match fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a temporary directory",
     ))
 }
 

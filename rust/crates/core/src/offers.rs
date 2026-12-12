@@ -7,14 +7,15 @@
 //! page that is registered advertises its word, and nothing else can.
 //!
 //! The Hub's other words (`terminal`, `files`, `desktop`, `webrtc`,
-//! `cap_ssh_keys`, `cap_docker`, `cap_commands`, `cap_settings` and
-//! `cap_updates`) are added here only when their handlers arrive; until
-//! then a handler for one cannot be registered.
+//! `cap_docker`, `cap_settings` and `cap_updates`) are added here only
+//! when their handlers arrive; until then a handler for one cannot be
+//! registered.
 
 use labtether_protocol::{
-    MSG_CRON_LIST, MSG_DISK_LIST, MSG_JOURNAL_QUERY, MSG_NETWORK_ACTION, MSG_NETWORK_LIST,
-    MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST, MSG_POWER_ACTION, MSG_PROCESS_KILL, MSG_PROCESS_LIST,
-    MSG_SERVICE_ACTION, MSG_SERVICE_LIST, MSG_USERS_LIST, MSG_WEBSERVICE_SYNC, MSG_WOL_SEND,
+    MSG_COMMAND_REQUEST, MSG_CRON_LIST, MSG_DISK_LIST, MSG_JOURNAL_QUERY, MSG_NETWORK_ACTION,
+    MSG_NETWORK_LIST, MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST, MSG_POWER_ACTION, MSG_PROCESS_KILL,
+    MSG_PROCESS_LIST, MSG_SERVICE_ACTION, MSG_SERVICE_LIST, MSG_SSH_KEY_INSTALL,
+    MSG_SSH_KEY_REMOVE, MSG_USERS_LIST, MSG_WEBSERVICE_SYNC, MSG_WOL_SEND,
 };
 
 /// The key that tells the Hub the advertisement is complete, and its only
@@ -63,6 +64,15 @@ const REQUEST_OFFERS: &[(&str, Offer)] = &[
         Offer::Metadata("cap_web_services", "sync"),
     ),
     (MSG_WOL_SEND, Offer::Metadata("cap_wol", "send")),
+    (
+        MSG_SSH_KEY_INSTALL,
+        Offer::Metadata("cap_ssh_keys", "manage"),
+    ),
+    (
+        MSG_SSH_KEY_REMOVE,
+        Offer::Metadata("cap_ssh_keys", "manage"),
+    ),
+    (MSG_COMMAND_REQUEST, Offer::Metadata("cap_commands", "run")),
     (MSG_POWER_ACTION, Offer::Capability("power")),
 ];
 

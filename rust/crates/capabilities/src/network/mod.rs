@@ -1,13 +1,16 @@
-//! The Network page's interface list: `network.list`, ported from Go's
-//! `HandleNetworkList` (`internal/agentcore/sysconfig/network_handler.go`).
-//!
-//! Advertised as Go's Linux agent does on a host without `netplan` and
-//! `nmcli` (`readCapabilityMetadataWith` in
-//! `internal/agentplatform/linux/provider_metadata.go`): `cap_network` is
-//! `list` (from the handler), `network_backend` is `ifconfig`,
-//! `network_action_backend` is `none`. Network actions (`network.action`)
-//! are not in this agent, so `action` is never advertised and the Hub
-//! refuses them.
+//! The Network page: `network.list` (Linux and macOS) and `network.action`
+//! (Linux when `netplan` or `nmcli` is present), ported from Go's
+//! `internal/agentcore/sysconfig/network_handler.go` and
+//! `network_backend_linuxpath_actions.go`.
+
+#[cfg(target_os = "linux")]
+mod actions;
+#[cfg(target_os = "linux")]
+mod backup;
+#[cfg(target_os = "linux")]
+mod runtime;
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
 
 use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
@@ -15,6 +18,9 @@ use labtether_agent_platform::interfaces::{self, InterfaceRow};
 use labtether_protocol::{
     MSG_NETWORK_LIST, MSG_NETWORK_LISTED, NetInterface, NetworkListData, NetworkListedData,
 };
+
+#[cfg(target_os = "linux")]
+pub use actions::register_actions;
 
 pub fn register(features: &mut Features, _settings: &Settings) {
     features.on_request(
@@ -24,6 +30,7 @@ pub fn register(features: &mut Features, _settings: &Settings) {
         |request| answer(request, interfaces::interface_rows()),
     );
     features.advertise("network_backend", "ifconfig");
+    #[cfg(not(target_os = "linux"))]
     features.advertise("network_action_backend", "none");
 }
 

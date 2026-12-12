@@ -65,6 +65,17 @@ On Linux, the `labtether-agent-rs` binary:
     `/usr/bin/systemctl reboot|poweroff --no-wall` (8 s timeout, sanitized
     child env), strict unknown-field rejection, asset correlation, busy
     rejection, and `power.result` capability-denial replies;
+  - `network.action`: serialized `snapshot`, `apply`, and `rollback` via
+    `netplan` (with `/etc/netplan` backup/restore and default-route + `ping`
+    connectivity rollback) or `nmcli` (active connection snapshot/rollback)
+    when installed;
+  - `ssh_key.install` and `ssh_key.remove`: OpenSSH public key wire
+    validation, serialized atomic `authorized_keys` rewrites preserving
+    mode/owner/symlinks, `hub-ssh-key.json` tracking, and bounded regular
+    `/etc/ssh/ssh_host_*_key.pub` host key pinning;
+  - `command.request`: token capability check, `CommandPolicy` shell/exec/
+    read-only/secret-path checks, 30 s default / 5 min max timeout, 64 KiB
+    output cap, 1 s pipe drain bound, and real exit codes in `command.result`;
 - answers two more pages on Linux, each program through the command rules:
   - `users.list`: runs `who` and reads its lines as Go does, login times in
     the host's zone (`TZ`, else `/etc/localtime`, read with Go's rules)
@@ -203,17 +214,19 @@ with 422 `agent_unsupported` (the Hub's `internal/agentcaps`). Each `cap_*`
 word comes with the handler that answers it: registering a handler adds the
 Hub's word for that request (`crates/core/src/offers.rs`), and no page can
 set a `cap_*` key itself. On Linux that is `cap_disks=list`,
-`cap_network=list`, `cap_processes=list,kill`, `cap_users=list`,
-`cap_schedules=list`, `cap_web_services=sync`, and `cap_wol=send`; with
-`systemctl` on `PATH` `cap_services=list,action`; with a package manager
-`cap_packages=list,action` (or `list` with only `dpkg-query`/`rpm`); with
-`journalctl` `cap_logs=stored,query,stream`, without it `cap_logs=stored`;
-and with `/usr/bin/systemctl` present, `"power"` in heartbeat
-`capabilities` and `power_actions=reboot,shutdown` in metadata.
+`cap_processes=list,kill`, `cap_users=list`, `cap_schedules=list`,
+`cap_web_services=sync`, `cap_wol=send`, `cap_ssh_keys=manage`, and
+`cap_commands=run`; `cap_network=list,action` with `netplan` or `nmcli`
+(else `list`); with `systemctl` on `PATH` `cap_services=list,action`; with
+a package manager `cap_packages=list,action` (or `list` with only
+`dpkg-query`/`rpm`); with `journalctl` `cap_logs=stored,query,stream`,
+without it `cap_logs=stored`; and with `/usr/bin/systemctl` present,
+`"power"` in heartbeat `capabilities` and `power_actions=reboot,shutdown`
+in metadata.
 A page whose program is missing is not registered and sends no `cap_*` key
 (Go sends an empty value and answers with an error).
 The host keys are Go's: `network_backend=ifconfig` and
-`network_action_backend=none` (a Linux host without `netplan` or `nmcli`),
+`network_action_backend` (`netplan`, `nmcli`, or `none`),
 `service_backend` (`systemd` or `none`), `package_backend` (the tool Go would
 name: `apt-get`, `dnf`, `yum`, `zypper`, `pacman`, `apk`, else `dpkg-query`
 or `rpm`, or `none`) and `log_backend` (`journalctl` or `none`). Both agents
@@ -380,8 +393,7 @@ This binary is not hardened and not a replacement for the Go agent:
 - no `cap_*` words for pages this agent does not answer;
 - no `df -kP` fallback: when `/proc/mounts` cannot be read, `disk.list`
   replies with an error saying so (Go runs `df` then);
-- remaining actions not yet ported: `network.action`, `ssh_key.*`,
-  `command.request`, `files.*`, Docker/Compose actions, and
+- remaining actions not yet ported: `files.*`, Docker/Compose actions, and
   `agent.settings.apply` are not advertised, so the Hub does not send them;
   one that arrives anyway is ignored and logged once at debug level;
 - no HTTP heartbeat while the WebSocket is down;
