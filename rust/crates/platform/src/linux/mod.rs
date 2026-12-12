@@ -16,6 +16,7 @@ pub mod processes;
 pub mod procfs;
 pub mod procps;
 pub mod sampler;
+pub mod scoped_fs;
 pub mod temperature;
 pub mod tool_output;
 pub mod who;

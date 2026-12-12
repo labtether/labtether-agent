@@ -41,6 +41,8 @@ mod disks;
 #[cfg(target_os = "linux")]
 mod docker;
 #[cfg(target_os = "linux")]
+mod files;
+#[cfg(target_os = "linux")]
 mod logs;
 mod network;
 #[cfg(target_os = "linux")]
@@ -79,6 +81,8 @@ pub const PAGES: &[fn(&mut Features, &Settings)] = &[
     containers,
     #[cfg(target_os = "linux")]
     connectors::register,
+    #[cfg(target_os = "linux")]
+    files::register,
     #[cfg(target_os = "linux")]
     ssh_keys::register,
     #[cfg(target_os = "linux")]

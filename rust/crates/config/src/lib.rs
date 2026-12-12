@@ -155,6 +155,8 @@ pub struct Settings {
     /// system log to the Hub. On by default, except on macOS, where Go
     /// turns it off by default and this agent has no logs page at all.
     pub log_stream_enabled: bool,
+    /// `LABTETHER_FILES_ROOT_MODE` (`"home"` or `"full"`, default `"home"`).
+    pub files_root_mode: String,
     /// The Docker mode, endpoint and discovery interval (Linux reads
     /// Docker; macOS has no Docker page).
     pub docker: DockerSettings,
@@ -316,12 +318,20 @@ pub fn load(env: &Environment, host: &HostFacts) -> Result<Loaded, ConfigError> 
         ca_only: ca_only(env)?,
     };
 
+    let files_root_env = env
+        .get("LABTETHER_FILES_ROOT_MODE")
+        .map(str::to_ascii_lowercase)
+        .filter(|mode| matches!(mode.as_str(), "home" | "full"));
+    let mut files_root_mode = files_root_env.clone().unwrap_or_else(|| "home".to_owned());
     let mut file_docker = docker::FileDocker::default();
     let mut file_services = web_services::FileServices::default();
     match settings_file::load(&settings_file) {
         Ok(file) => {
             file_docker = file.docker;
             file_services = file.services;
+            if let (Some(mode), None) = (file.files_root_mode, files_root_env.as_ref()) {
+                files_root_mode = mode;
+            }
             if let Some(raw) = file.tls_ca_file {
                 tls.ca_file = Some(raw).filter(|raw| !raw.is_empty()).map(PathBuf::from);
             }
@@ -407,6 +417,7 @@ pub fn load(env: &Environment, host: &HostFacts) -> Result<Loaded, ConfigError> 
         local_api: local_api::load(env),
         parent_pid: local_api::parent_pid(env),
         log_stream_enabled: env.bool_or("LABTETHER_LOG_STREAM_ENABLED", !cfg!(target_os = "macos")),
+        files_root_mode,
         docker: docker::load(env, &file_docker, low_power),
         web_services: web_services::load(env, &file_services, low_power),
         ignored_app_variables: local_api::ignored_variables_set(env),
