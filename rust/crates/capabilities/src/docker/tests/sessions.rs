@@ -129,37 +129,44 @@ fn exec_session_hijacks_unix_socket_exchanges_io_and_closes() {
     let resized_srv = Arc::clone(&resized);
 
     let server = std::thread::spawn(move || {
+        let mut handlers = Vec::new();
         for _ in 0..3 {
             let Ok((mut conn, _)) = listener.accept() else {
                 break;
             };
-            let mut req_buf = [0u8; 4096];
-            let n = conn.read(&mut req_buf).unwrap_or(0);
-            let head = String::from_utf8_lossy(&req_buf[..n]).into_owned();
-            if head.starts_with("POST /containers/web01/exec ") {
-                let body = r#"{"Id":"exec123"}"#;
-                let resp = format!(
-                    "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = conn.write_all(resp.as_bytes());
-            } else if head.starts_with("POST /exec/exec123/resize?h=40&w=120 ") {
-                resized_srv.store(true, Ordering::SeqCst);
-                let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-            } else if head.starts_with("POST /exec/exec123/start ") {
-                let _ = conn.write_all(
-                    b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\nready>",
-                );
-                let mut stdin_buf = [0u8; 64];
-                if let Ok(read_n) = conn.read(&mut stdin_buf)
-                    && read_n > 0
-                {
-                    let mut echoed = b"echo:".to_vec();
-                    echoed.extend_from_slice(&stdin_buf[..read_n]);
-                    let _ = conn.write_all(&echoed);
+            let resized_conn = Arc::clone(&resized_srv);
+            handlers.push(std::thread::spawn(move || {
+                let head = read_http_request(&mut conn);
+                if head.starts_with("POST /containers/web01/exec ") {
+                    let body = r#"{"Id":"exec123"}"#;
+                    let resp = format!(
+                        "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = conn.write_all(resp.as_bytes());
+                } else if head.starts_with("POST /exec/exec123/resize?h=40&w=120 ") {
+                    resized_conn.store(true, Ordering::SeqCst);
+                    let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                } else if head.starts_with("POST /exec/exec123/start ") {
+                    let _ = conn.write_all(
+                        b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\nready>",
+                    );
+                    let _ = conn.flush();
+                    let mut stdin_buf = [0u8; 64];
+                    if let Ok(read_n) = conn.read(&mut stdin_buf)
+                        && read_n > 0
+                    {
+                        let mut echoed = b"echo:".to_vec();
+                        echoed.extend_from_slice(&stdin_buf[..read_n]);
+                        let _ = conn.write_all(&echoed);
+                        let _ = conn.flush();
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
                 }
-                std::thread::sleep(Duration::from_millis(50));
-            }
+            }));
+        }
+        for h in handlers {
+            let _ = h.join();
         }
     });
 
@@ -255,4 +262,43 @@ fn exec_session_hijacks_unix_socket_exchanges_io_and_closes() {
             .iter()
             .any(|m| m.r#type == MSG_DOCKER_EXEC_CLOSED)
     );
+}
+
+fn read_http_request(conn: &mut std::os::unix::net::UnixStream) -> String {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let header_end = loop {
+        let Ok(n) = conn.read(&mut chunk) else {
+            return String::from_utf8_lossy(&buf).into_owned();
+        };
+        if n == 0 {
+            return String::from_utf8_lossy(&buf).into_owned();
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let content_len: usize = head
+        .lines()
+        .find_map(|line| {
+            let (name, val) = line.split_once(':')?;
+            name.trim()
+                .eq_ignore_ascii_case("content-length")
+                .then(|| val.trim().parse().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    let total = header_end + content_len;
+    while buf.len() < total {
+        let Ok(n) = conn.read(&mut chunk) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    head
 }

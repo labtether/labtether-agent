@@ -371,5 +371,16 @@ fn register_handlers(
     });
 }
 
+/// Probes a Docker endpoint string (`settings test docker [endpoint]`) using
+/// the configured outbound network policy and a 5-second timeout.
+pub fn test_endpoint(
+    endpoint: &str,
+    outbound: &labtether_agent_config::OutboundSettings,
+) -> Result<(), String> {
+    let policy = Outbound::new(outbound);
+    engine::check_endpoint(endpoint, &policy, Duration::from_secs(5))
+        .map_err(|_| format!("docker endpoint unreachable: {endpoint}"))
+}
+
 #[cfg(test)]
 mod tests;

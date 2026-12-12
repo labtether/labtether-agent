@@ -22,6 +22,7 @@ use labtether_protocol::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::intervals::IntervalControl;
 use crate::offers::{
     EDITION_KEY, EDITION_MONITORING, MODE_EXPLICIT, MODE_KEY, Offer, is_no_request_token,
     is_reserved_key, request_offer,
@@ -33,11 +34,14 @@ use crate::producers::{HubSender, Producer, Stop};
 pub type Work = Arc<dyn Fn(&Message) -> Option<Message> + Send + Sync>;
 
 /// Per-request connection context passed to handlers registered with
-/// [`Features::on_message_with_context`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// [`Features::on_message_with_context`] and [`Features::on_stream_message`],
+/// as well as [`Features::on_connect`] hooks.
+#[derive(Debug, Clone, Default)]
 pub struct RequestContext {
     pub asset_id: String,
     pub token: Option<Secret>,
+    pub fingerprint: String,
+    pub intervals: Option<Arc<IntervalControl>>,
 }
 
 /// A handler run on a worker thread that also receives [`RequestContext`].
@@ -53,6 +57,10 @@ pub type OrderedFilter = Arc<dyn Fn(&Message, &dyn ReplySink) -> bool + Send + S
 /// Called on the read loop when an ordered handler's bounded queue stays full
 /// past its wait deadline (for example Go's `fileWriteQueue` timeout failure).
 pub type OrderedOverflow = Arc<dyn Fn(&Message, &dyn ReplySink) + Send + Sync>;
+
+/// Called when an authenticated Hub WebSocket connection opens, so stateful
+/// features (such as runtime settings reporting) can announce initial state.
+pub type ConnectHook = Arc<dyn Fn(&RequestContext, &dyn ReplySink) + Send + Sync>;
 
 /// Called when a Hub WebSocket connection closes, so stateful features (such
 /// as pending file uploads) can drop in-flight work.
@@ -98,6 +106,7 @@ pub struct Features {
     work: Vec<(&'static str, ContextWork)>,
     stream_work: Vec<(&'static str, StreamWork)>,
     ordered_work: Vec<(&'static str, OrderedSpec)>,
+    connect_hooks: Vec<ConnectHook>,
     disconnect_hooks: Vec<DisconnectHook>,
     producers: Vec<(&'static str, Producer)>,
     connectors: Vec<Connectors>,
@@ -238,6 +247,14 @@ impl Features {
                 on_overflow,
             },
         ));
+    }
+
+    /// Registers a hook run whenever an authenticated Hub WebSocket session opens.
+    pub fn on_connect(
+        &mut self,
+        hook: impl Fn(&RequestContext, &dyn ReplySink) + Send + Sync + 'static,
+    ) {
+        self.connect_hooks.push(Arc::new(hook));
     }
 
     /// Registers a cleanup hook run whenever a Hub WebSocket session ends.
@@ -416,6 +433,12 @@ impl Features {
 
     pub(crate) fn ordered_work(&self) -> impl Iterator<Item = &(&'static str, OrderedSpec)> {
         self.ordered_work.iter()
+    }
+
+    pub(crate) fn notify_connect(&self, context: &RequestContext, sink: &dyn ReplySink) {
+        for hook in &self.connect_hooks {
+            hook(context, sink);
+        }
     }
 
     pub(crate) fn notify_disconnect(&self) {

@@ -114,11 +114,7 @@ impl Registry {
             return start_stream(kind, work, message, context);
         }
         if let Some(worker) = self.ordered_work.get(kind) {
-            let snapshot = context.agent.identity.snapshot();
-            let request_ctx = RequestContext {
-                asset_id: snapshot.asset_id,
-                token: snapshot.token,
-            };
+            let request_ctx = build_request_context(context);
             worker.enqueue(message.clone(), request_ctx, context.outbox.clone());
             return Flow::Continue;
         }
@@ -144,6 +140,16 @@ impl Default for Registry {
     }
 }
 
+fn build_request_context(context: &Context<'_>) -> RequestContext {
+    let snapshot = context.agent.identity.snapshot();
+    RequestContext {
+        asset_id: snapshot.asset_id,
+        token: snapshot.token,
+        fingerprint: context.agent.device.fingerprint.clone(),
+        intervals: Some(Arc::clone(&context.agent.intervals)),
+    }
+}
+
 /// Runs `work` on a worker and queues its reply on this connection. A
 /// handler whose connection closed before a worker picked it up does not
 /// run (Go checks the sender's context the same way).
@@ -151,11 +157,7 @@ fn start_work(kind: &str, work: &ContextWork, message: &Message, context: &Conte
     let work = work.clone();
     let message = message.clone();
     let outbox = context.outbox.clone();
-    let snapshot = context.agent.identity.snapshot();
-    let request_ctx = RequestContext {
-        asset_id: snapshot.asset_id,
-        token: snapshot.token,
-    };
+    let request_ctx = build_request_context(context);
     let started = context.agent.workers.try_spawn(kind, move || {
         if outbox.is_closed() {
             return;
@@ -184,11 +186,7 @@ fn start_stream(kind: &str, work: &StreamWork, message: &Message, context: &Cont
     let work = work.clone();
     let message = message.clone();
     let outbox = context.outbox.clone();
-    let snapshot = context.agent.identity.snapshot();
-    let request_ctx = RequestContext {
-        asset_id: snapshot.asset_id,
-        token: snapshot.token,
-    };
+    let request_ctx = build_request_context(context);
     let started = context.agent.workers.try_spawn(kind, move || {
         if outbox.is_closed() {
             return;

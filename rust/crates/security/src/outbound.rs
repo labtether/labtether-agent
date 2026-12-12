@@ -202,6 +202,18 @@ impl Outbound {
         self.check_host(url.hostname(), self.allow_private(&scheme), resolved)
     }
 
+    /// Resolves any non-literal host name and checks `raw` against the
+    /// outbound URL policy, returning the trimmed URL when allowed.
+    pub fn validate_url(&self, raw: &str) -> Result<String, String> {
+        let resolved: Option<Vec<IpAddr>> = Self::name_to_resolve(raw).and_then(|host| {
+            std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 0))
+                .ok()
+                .map(|addrs| addrs.map(|addr| addr.ip()).collect())
+        });
+        self.check_url(raw, resolved.as_deref())?;
+        Ok(raw.trim().to_owned())
+    }
+
     /// Go's `ValidateOutboundDialTarget`: checks `host` and `port` using
     /// explicit `allow_private` (defaulting to false when unset, matching
     /// Go's `validateOutboundHost`).

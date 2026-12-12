@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+mod cli;
+mod cli_help;
 mod logger;
 mod parent;
 
@@ -85,9 +87,15 @@ async fn wait_for_signal() {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
+fn main() -> ExitCode {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let (cli_args, _force_console) = cli::split_runtime_args(&raw_args);
+    if cli_args.len() == 1
+        && matches!(
+            cli_args[0].trim().to_ascii_lowercase().as_str(),
+            "-v" | "--version"
+        )
+    {
         println!("labtether-agent-rs {VERSION}");
         return ExitCode::SUCCESS;
     }
@@ -103,6 +111,23 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(code) = cli::handle(&loaded.settings, &cli_args) {
+        return code;
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(error) => {
+            eprintln!("labtether-agent-rs: failed to start runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(run_daemon(loaded, env))
+}
+
+async fn run_daemon(loaded: labtether_agent_config::Loaded, env: Environment) -> ExitCode {
     logger::init(loaded.settings.log_level);
     loaded.warnings.iter().for_each(log_warning);
     // Go checks the parent before anything else runs: a wrapper that set

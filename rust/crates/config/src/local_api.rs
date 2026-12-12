@@ -161,11 +161,18 @@ pub const IGNORED_APP_VARIABLES: &[&str] = &[
     // Read on Linux, where the logs page streams the system log.
     #[cfg(target_os = "macos")]
     "LABTETHER_LOG_STREAM_ENABLED",
+    // Read on Linux for settings state/apply and remote desktop.
+    #[cfg(target_os = "macos")]
     "LABTETHER_WEBRTC_ENABLED",
+    #[cfg(target_os = "macos")]
     "LABTETHER_WEBRTC_STUN_URL",
+    #[cfg(target_os = "macos")]
     "LABTETHER_WEBRTC_TURN_URL",
+    #[cfg(target_os = "macos")]
     "LABTETHER_WEBRTC_TURN_USER",
+    #[cfg(target_os = "macos")]
     "LABTETHER_WEBRTC_TURN_PASS_FILE",
+    #[cfg(target_os = "macos")]
     "LABTETHER_CAPTURE_FPS",
     // Read on Linux, where the web service page lists containers.
     #[cfg(target_os = "macos")]

@@ -257,7 +257,7 @@ fn http_docker_endpoint_enforces_outbound_and_endpoint_test_reports_statuses() {
     let tester = EndpointTester::new(relaxed);
     let ctx = RequestContext {
         asset_id: "nas01".into(),
-        token: None,
+        ..RequestContext::default()
     };
 
     let req_msg = Message::with_data(

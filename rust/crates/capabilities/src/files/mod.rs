@@ -124,7 +124,6 @@ impl FileManager {
 
     /// Switches between `"home"` and `"full"` access while the agent runs,
     /// aborting any in-progress uploads so none commits outside the new scope.
-    #[allow(dead_code)]
     pub fn set_root_mode(&self, file_root_mode: &str) {
         let mode = file_root_mode.trim().to_ascii_lowercase();
         let home = resolve_agent_file_home_dir();
@@ -142,6 +141,16 @@ impl FileManager {
         }
         self.close_all();
         log::info!("file: access scope is now {mode} ({base})");
+    }
+
+    #[cfg(test)]
+    pub(crate) fn root_mode(&self) -> String {
+        self.inner
+            .scope
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .root_mode
+            .clone()
     }
 
     pub(crate) fn scope(&self) -> FileScope {
@@ -264,8 +273,10 @@ impl FileManager {
     }
 }
 
-/// Registers all 8 file manager handlers and disconnect cleanup on `features`.
-pub fn register(features: &mut Features, settings: &Settings) {
+/// Registers all 8 file manager handlers and disconnect cleanup on `features`,
+/// returning the live [`FileManager`] handle so runtime settings can update
+/// `files_root_mode` without restarting.
+pub fn register(features: &mut Features, settings: &Settings) -> FileManager {
     let manager = FileManager::new(&settings.files_root_mode, Some(settings.state_dir()));
 
     let list_mgr = manager.clone();
@@ -336,9 +347,12 @@ pub fn register(features: &mut Features, settings: &Settings) {
         move |req| search_mgr.handle_search(req),
     );
 
+    let disconnect_mgr = manager.clone();
     features.on_disconnect(move || {
-        manager.close_all();
+        disconnect_mgr.close_all();
     });
+
+    manager
 }
 
 fn read_bounded_file_entries(

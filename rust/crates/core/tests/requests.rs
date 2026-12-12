@@ -385,3 +385,37 @@ async fn stream_ordered_and_disconnect_hooks_preserve_order_and_fire_on_close() 
     running.stop().await;
     assert!(disconnects.load(std::sync::atomic::Ordering::SeqCst) >= 1);
 }
+
+// Fault: `on_connect` does not run on authenticated WebSocket open, or does not
+// receive device fingerprint / IntervalControl for `agent.settings.state`.
+#[tokio::test]
+async fn on_connect_fires_with_fingerprint_and_intervals() {
+    let mut hub = Hub::start(None).await;
+    let mut features = Features::new();
+    features.on_connect(|ctx, sink| {
+        assert!(!ctx.fingerprint.is_empty());
+        assert!(ctx.intervals.is_some());
+        let state = labtether_protocol::AgentSettingsStateData {
+            revision: "boot".into(),
+            values: std::collections::BTreeMap::new(),
+            fingerprint: ctx.fingerprint.clone(),
+            allow_remote_overrides: true,
+            reported_at: "2026-12-12T00:00:00Z".into(),
+        };
+        let msg =
+            Message::with_data(labtether_protocol::MSG_AGENT_SETTINGS_STATE, "", &state).unwrap();
+        let _ = sink.send(&msg);
+    });
+    let (running, _dir) = agent_with(&hub, "connect-hook", "agent-token", 8, features).await;
+    let state = reply_within(&mut hub, "agent.settings.state", WAIT)
+        .await
+        .unwrap();
+    assert_eq!(state["data"]["revision"], "boot");
+    assert!(
+        state["data"]["fingerprint"]
+            .as_str()
+            .unwrap()
+            .starts_with("LT-")
+    );
+    running.stop().await;
+}

@@ -11,7 +11,7 @@
 //! arrive; until then a handler for one cannot be registered.
 
 use labtether_protocol::{
-    MSG_COMMAND_REQUEST, MSG_CRON_LIST, MSG_DISK_LIST, MSG_DOCKER_ACTION,
+    MSG_AGENT_SETTINGS_APPLY, MSG_COMMAND_REQUEST, MSG_CRON_LIST, MSG_DISK_LIST, MSG_DOCKER_ACTION,
     MSG_DOCKER_COMPOSE_ACTION, MSG_DOCKER_COMPOSE_ACTION_V2, MSG_DOCKER_ENDPOINT_TEST,
     MSG_DOCKER_EXEC_CLOSE, MSG_DOCKER_EXEC_INPUT, MSG_DOCKER_EXEC_RESIZE, MSG_DOCKER_EXEC_START,
     MSG_DOCKER_LOGS_START, MSG_DOCKER_LOGS_STOP, MSG_FILE_COPY, MSG_FILE_DELETE, MSG_FILE_LIST,
@@ -121,6 +121,10 @@ const REQUEST_OFFERS: &[(&str, Offer)] = &[
     (
         MSG_DOCKER_EXEC_CLOSE,
         Offer::Metadata("cap_docker", "manage"),
+    ),
+    (
+        MSG_AGENT_SETTINGS_APPLY,
+        Offer::Metadata("cap_settings", "apply"),
     ),
 ];
 

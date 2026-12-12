@@ -42,6 +42,7 @@ const HUB_WORDS: &[(&str, &str, &str)] = &[
     ("docker.exec.input", "cap_docker", "manage"),
     ("docker.exec.resize", "cap_docker", "manage"),
     ("docker.exec.close", "cap_docker", "manage"),
+    ("agent.settings.apply", "cap_settings", "apply"),
 ];
 
 /// The Hub's heartbeat `capabilities` list rules: `(request, capability)`.
@@ -249,6 +250,7 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
         ("cap_disks", "list"),
         ("cap_processes", "list,kill"),
         ("cap_schedules", "list"),
+        ("cap_settings", "apply"),
         ("cap_ssh_keys", "manage"),
         ("cap_users", "list"),
         ("cap_web_services", "sync"),
@@ -277,6 +279,7 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
     let mut handled = built.message_types();
     handled.sort_unstable();
     let mut want_handled = vec![
+        "agent.settings.apply",
         "command.request",
         "cron.list",
         "disk.list",

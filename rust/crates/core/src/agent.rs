@@ -60,8 +60,9 @@ pub struct Agent {
     tls: Mutex<Arc<ClientConfig>>,
     pub(crate) timing: Timing,
     pub(crate) heartbeat: HeartbeatTemplate,
-    /// Collect and heartbeat intervals, changed by the Hub's `config.update`.
-    pub(crate) intervals: IntervalControl,
+    /// Collect and heartbeat intervals, changed by `config.update` or
+    /// `agent.settings.apply`.
+    pub(crate) intervals: Arc<IntervalControl>,
     /// The send queue of the current connection, set while one with a token
     /// is open. The telemetry loop sends through it.
     pub(crate) link: watch::Sender<Option<Outbox>>,
@@ -157,7 +158,7 @@ impl Agent {
             features.connector_sources(),
         );
         let workers = Workers::new(timing.request_workers);
-        let intervals = IntervalControl::new(&settings);
+        let intervals = Arc::new(IntervalControl::new(&settings));
         Ok(Arc::new(Self {
             tls: Mutex::new(tls::client_config(&tls_settings)?),
             settings,

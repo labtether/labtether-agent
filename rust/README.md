@@ -213,6 +213,17 @@ On Linux, the `labtether-agent-rs` binary:
   carry no claims and are not checked, as in Go;
 - runs page requests on at most 20 worker threads, as Go runs at most 20
   handlers; one more request closes the connection, as in Go;
+- applies runtime settings pushed from the Hub (`agent.settings.apply`,
+  advertising `cap_settings=apply`) and reports effective settings on connect
+  and after apply (`agent.settings.state`): validates all 31 settings, honors
+  `allow_remote_overrides`, verifies `expected_fingerprint`, skips install-time
+  env-pinned keys, refuses local-only keys over the wire, redacts
+  `webrtc_turn_pass`, applies intervals, `files_root_mode`, and `log_level`
+  live, saves `agent-config.json` atomically (`0600`), and restarts systemd
+  services with a 10-minute loop guard for restart-required keys;
+- provides local CLI commands (`settings show`, `settings set <key> <value>`,
+  `settings wizard`, `settings test docker [endpoint]`, `identity [show]`,
+  `help`, `-v`/`--version`);
 - serves the Go agent's local API on `AGENT_PORT` (see "Local API" below)
   and keeps the alerts the Hub pushes (`alert.notify`) for its status page;
 - stops when the process in `LABTETHER_PARENT_PID` is gone, as the Go agent
@@ -225,8 +236,9 @@ word comes with the handler that answers it: registering a handler adds the
 Hub's word for that request (`crates/core/src/offers.rs`), and no page can
 set a `cap_*` key itself. On Linux that is `cap_disks=list`,
 `cap_processes=list,kill`, `cap_users=list`, `cap_schedules=list`,
-`cap_web_services=sync`, `cap_wol=send`, `cap_ssh_keys=manage`, and
-`cap_commands=run`; `cap_network=list,action` with `netplan` or `nmcli`
+`cap_settings=apply`, `cap_web_services=sync`, `cap_wol=send`,
+`cap_ssh_keys=manage`, and `cap_commands=run`; `cap_network=list,action` with
+`netplan` or `nmcli`
 (else `list`); with `systemctl` on `PATH` `cap_services=list,action`; with
 a package manager `cap_packages=list,action` (or `list` with only
 `dpkg-query`/`rpm`); with `journalctl` `cap_logs=stored,query,stream`,
@@ -388,9 +400,9 @@ self-update; the apps set it to `false`),
 `LABTETHER_DOCKER_*` (on macOS only; read on Linux),
 `LABTETHER_FILES_ROOT_MODE` (on macOS only; read on Linux),
 `LABTETHER_LOG_STREAM_ENABLED` (on macOS only; read on Linux),
-`LABTETHER_WEBRTC_*`,
-`LABTETHER_CAPTURE_FPS` and on macOS the `LABTETHER_SERVICES_DISCOVERY_*`
-switches (all read on Linux).
+`LABTETHER_WEBRTC_*` and `LABTETHER_CAPTURE_FPS` (on macOS only; read on
+Linux), and on macOS the `LABTETHER_SERVICES_DISCOVERY_*` switches (all read on
+Linux).
 The agent lists the ones that are set in one debug line at start.
 
 ## Not yet
@@ -404,9 +416,6 @@ This binary is not hardened and not a replacement for the Go agent:
 - no `cap_*` words for pages this agent does not answer;
 - no `df -kP` fallback: when `/proc/mounts` cannot be read, `disk.list`
   replies with an error saying so (Go runs `df` then);
-- remaining actions not yet ported: `agent.settings.apply` is not advertised,
-  so the Hub does not send it; one that arrives anyway is ignored and logged
-  once at debug level;
 - no HTTP heartbeat while the WebSocket is down;
 - no start without a Hub address: Go runs on and its status page says
   `disconnected`; this agent exits (the apps never start it without one);
