@@ -23,6 +23,7 @@ pub(crate) const KEY_TLS_CA_FILE: &str = "tls_ca_file";
 pub(crate) const KEY_DOCKER_ENABLED: &str = "docker_enabled";
 pub(crate) const KEY_DOCKER_ENDPOINT: &str = "docker_endpoint";
 pub(crate) const KEY_DOCKER_INTERVAL_SEC: &str = "docker_discovery_interval_sec";
+pub(crate) const KEY_FILES_ROOT_MODE: &str = "files_root_mode";
 pub(crate) const KEY_SERVICES_DOCKER_ENABLED: &str = "services_discovery_docker_enabled";
 pub(crate) const KEY_PORT_SCAN_ENABLED: &str = "services_discovery_port_scan_enabled";
 pub(crate) const KEY_PORT_SCAN_LISTENING: &str = "services_discovery_port_scan_include_listening";
@@ -51,6 +52,7 @@ pub(crate) struct FileValues {
     pub tls_skip_verify: Option<bool>,
     /// Present means the file sets it, even to the empty string.
     pub tls_ca_file: Option<String>,
+    pub files_root_mode: Option<String>,
     pub docker: FileDocker,
     /// The `services_discovery_*` keys, switches read with Go's
     /// `ParseBool`.
@@ -104,6 +106,9 @@ fn parse_values(values: &BTreeMap<String, String>) -> FileValues {
         log_level: get(KEY_LOG_LEVEL).and_then(LogLevel::parse),
         tls_skip_verify: get(KEY_TLS_SKIP_VERIFY).and_then(parse_go_bool),
         tls_ca_file: get(KEY_TLS_CA_FILE).map(str::to_owned),
+        files_root_mode: get(KEY_FILES_ROOT_MODE)
+            .map(str::to_ascii_lowercase)
+            .filter(|mode| matches!(mode.as_str(), "home" | "full")),
         docker: FileDocker {
             enabled: get(KEY_DOCKER_ENABLED)
                 .filter(|raw| !raw.is_empty())

@@ -89,6 +89,13 @@ pub fn create_temp_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
     ))
 }
 
+/// Generates 16 cryptographically random bytes encoded as 32 lowercase hex digits.
+pub fn random_hex_16() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| io::Error::other("no system randomness"))?;
+    Ok(data_encoding::HEXLOWER.encode(&bytes))
+}
+
 /// Removes a file, treating "already gone" as success.
 pub fn remove_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {

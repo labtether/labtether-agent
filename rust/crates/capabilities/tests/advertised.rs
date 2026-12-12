@@ -35,7 +35,17 @@ const HUB_WORDS: &[(&str, &str, &str)] = &[
 ];
 
 /// The Hub's heartbeat `capabilities` list rules: `(request, capability)`.
-const HUB_CAPABILITIES: &[(&str, &str)] = &[("power.action", "power")];
+const HUB_CAPABILITIES: &[(&str, &str)] = &[
+    ("power.action", "power"),
+    ("file.list", "files"),
+    ("file.read", "files"),
+    ("file.write", "files"),
+    ("file.mkdir", "files"),
+    ("file.delete", "files"),
+    ("file.rename", "files"),
+    ("file.copy", "files"),
+    ("file.search", "files"),
+];
 
 /// Advertised tokens that make the Hub send nothing: it reads the logs it
 /// stores (`stored`) and takes the `log.batch` messages the agent sends on
@@ -245,12 +255,14 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
     want.sort();
     assert_eq!(got_words, want, "{}", tools.path());
 
-    let want_caps: Vec<String> = if has_power {
-        vec!["power".to_owned()]
-    } else {
-        Vec::new()
-    };
-    assert_eq!(advertised.capabilities, want_caps, "{}", tools.path());
+    let mut want_caps = vec!["files".to_owned()];
+    if has_power {
+        want_caps.push("power".to_owned());
+    }
+    let mut got_caps = advertised.capabilities;
+    got_caps.sort();
+    want_caps.sort();
+    assert_eq!(got_caps, want_caps, "{}", tools.path());
 
     let mut handled = built.message_types();
     handled.sort_unstable();
@@ -258,6 +270,14 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
         "command.request",
         "cron.list",
         "disk.list",
+        "file.copy",
+        "file.delete",
+        "file.list",
+        "file.mkdir",
+        "file.read",
+        "file.rename",
+        "file.search",
+        "file.write",
         "network.list",
         "process.kill",
         "process.list",

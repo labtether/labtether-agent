@@ -155,6 +155,8 @@ pub const IGNORED_APP_VARIABLES: &[&str] = &[
     "LABTETHER_DOCKER_SOCKET",
     #[cfg(target_os = "macos")]
     "LABTETHER_DOCKER_DISCOVERY_INTERVAL",
+    // Read on Linux, where the Files page serves host directories.
+    #[cfg(target_os = "macos")]
     "LABTETHER_FILES_ROOT_MODE",
     // Read on Linux, where the logs page streams the system log.
     #[cfg(target_os = "macos")]

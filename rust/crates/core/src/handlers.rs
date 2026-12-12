@@ -28,6 +28,12 @@ pub fn registry(features: &Features) -> Registry {
     for (kind, work) in features.work() {
         registry.register_work(kind, work.clone());
     }
+    for (kind, work) in features.stream_work() {
+        registry.register_stream(kind, work.clone());
+    }
+    for (kind, spec) in features.ordered_work() {
+        registry.register_ordered(kind, spec.clone());
+    }
     registry.register(MSG_PING, ping);
     registry.register(MSG_ENROLLMENT_CHALLENGE, enrollment_challenge);
     registry.register(MSG_ENROLLMENT_APPROVED, enrollment_approved);

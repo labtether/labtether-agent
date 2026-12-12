@@ -222,3 +222,35 @@ impl Outbox {
         self.tx.max_capacity() - self.tx.capacity()
     }
 }
+
+/// A connection-scoped sink for handlers that emit multiple frames (such as
+/// `file.read` chunks) or run on an ordered worker queue (such as `file.write`).
+pub trait ReplySink: Send + Sync {
+    /// Queues `message` on the connection that received the request and waits
+    /// until the writer writes it (matching Go's `wsTransport.Send`). Returns
+    /// [`SendError::Closed`] when the connection ends first.
+    fn send(&self, message: &Message) -> Result<(), SendError>;
+
+    /// Queues `message` without blocking the caller (for callbacks running on
+    /// the socket read loop, such as ordered queue overflow/size rejections).
+    fn try_send(&self, message: &Message) -> Result<(), SendError> {
+        self.send(message)
+    }
+
+    /// True once the connection has closed.
+    fn is_closed(&self) -> bool;
+}
+
+impl ReplySink for Outbox {
+    fn send(&self, message: &Message) -> Result<(), SendError> {
+        self.send_and_wait(message)
+    }
+
+    fn try_send(&self, message: &Message) -> Result<(), SendError> {
+        self.send(message)
+    }
+
+    fn is_closed(&self) -> bool {
+        self.is_closed()
+    }
+}

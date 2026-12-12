@@ -190,5 +190,7 @@ pub async fn run(
             writer_task.abort();
         }
     }
+    drop(registry);
+    agent.features.notify_disconnect();
     end
 }

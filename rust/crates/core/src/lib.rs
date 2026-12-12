@@ -43,7 +43,11 @@ pub mod tls;
 pub mod workers;
 
 pub use agent::{Agent, StartError};
-pub use features::{Advertised, Connectors, ContextWork, Features, RequestContext, Work};
+pub use features::{
+    Advertised, Connectors, ContextWork, Features, OrderedFilter, OrderedOverflow, RequestContext,
+    StreamWork, Work,
+};
+pub use outbox::ReplySink;
 pub use producers::{HubSender, OnStop, Producer, Stop};
 pub use timing::Timing;
 

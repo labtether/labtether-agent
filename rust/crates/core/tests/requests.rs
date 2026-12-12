@@ -11,7 +11,8 @@ use common::setup::{TestDir, fast_timing, settings, start_with, write};
 use common::{Event, Hub};
 use labtether_agent_core::Features;
 use labtether_protocol::{
-    DiskListData, DiskListedData, MSG_DISK_LIST, MSG_DISK_LISTED, MSG_POWER_ACTION,
+    DiskListData, DiskListedData, FileDataPayload, FileWrittenData, MSG_DISK_LIST, MSG_DISK_LISTED,
+    MSG_FILE_DATA, MSG_FILE_READ, MSG_FILE_WRITE, MSG_FILE_WRITTEN, MSG_POWER_ACTION,
     MSG_POWER_RESULT, Message, PowerAction, PowerResultData, PowerResultStatus,
 };
 use serde_json::{Value, json};
@@ -314,4 +315,73 @@ async fn power_action_advertises_capability_checks_token_and_passes_asset_id() {
     assert_eq!(reply["data"]["status"], "accepted");
     assert_eq!(reply["data"]["asset_id"], "nas01");
     running.stop().await;
+}
+
+// Faults: `on_stream_message` cannot emit multiple reply frames, `on_ordered_message`
+// reorders queued `file.write` frames or skips `before_enqueue`, `on_disconnect` does
+// not run when the socket closes, or registering `file.*` fails to advertise `"files"`.
+#[tokio::test]
+async fn stream_ordered_and_disconnect_hooks_preserve_order_and_fire_on_close() {
+    let mut hub = Hub::start(None).await;
+    let disconnects = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen_order = Arc::new(Mutex::new(Vec::<String>::new()));
+
+    let mut features = Features::new();
+    features.on_stream_message(MSG_FILE_READ, |msg, _ctx, sink| {
+        for (i, done) in [(0, false), (1, true)] {
+            let chunk = FileDataPayload {
+                request_id: msg.id.clone(),
+                data: format!("c{i}"),
+                offset: i,
+                done,
+                error: String::new(),
+            };
+            let _ = sink.send(&Message::with_data(MSG_FILE_DATA, &msg.id, &chunk).unwrap());
+        }
+    });
+    let order = seen_order.clone();
+    features.on_ordered_message(
+        MSG_FILE_WRITE,
+        8,
+        Duration::from_secs(2),
+        move |msg, _ctx, sink| {
+            order.lock().unwrap().push(msg.id.clone());
+            let ack = FileWrittenData {
+                request_id: msg.id.clone(),
+                bytes_written: 1,
+                error: String::new(),
+            };
+            let _ = sink.send(&Message::with_data(MSG_FILE_WRITTEN, &msg.id, &ack).unwrap());
+        },
+        Some(Arc::new(|msg, _sink| msg.id != "drop-me")),
+        None,
+    );
+    let dc = disconnects.clone();
+    features.on_disconnect(move || {
+        dc.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+
+    let (running, _dir) = agent_with(&hub, "stream-order", "agent-token", 8, features).await;
+    let hb = hub.wait_message("heartbeat", WAIT).await;
+    assert_eq!(hb["data"]["capabilities"], json!(["files"]));
+
+    hub.send_to_agents(&json!({"type": "file.read", "id": "r1", "data": {"request_id": "r1"}}));
+    let first = reply_within(&mut hub, "file.data", WAIT).await.unwrap();
+    let second = reply_within(&mut hub, "file.data", WAIT).await.unwrap();
+    assert_eq!(first["data"]["done"], false);
+    assert_eq!(second["data"]["done"], true);
+
+    for id in ["w1", "drop-me", "w2", "w3"] {
+        hub.send_to_agents(&json!({"type": "file.write", "id": id, "data": {"request_id": id}}));
+    }
+    let mut acks = Vec::new();
+    for _ in 0..3 {
+        let ack = reply_within(&mut hub, "file.written", WAIT).await.unwrap();
+        acks.push(ack["id"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(acks, vec!["w1", "w2", "w3"]);
+    assert_eq!(*seen_order.lock().unwrap(), vec!["w1", "w2", "w3"]);
+
+    running.stop().await;
+    assert!(disconnects.load(std::sync::atomic::Ordering::SeqCst) >= 1);
 }

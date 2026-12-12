@@ -9,7 +9,9 @@
 //! run inline on the read loop because they are quick; feature requests
 //! run on a bounded set of worker threads (see [`crate::workers`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
 
 use labtether_protocol::{
     MSG_ENROLLMENT_APPROVED, MSG_ENROLLMENT_CHALLENGE, MSG_ENROLLMENT_REJECTED, MSG_POWER_ACTION,
@@ -18,7 +20,9 @@ use labtether_protocol::{
 
 use crate::agent::Agent;
 use crate::authorize;
-use crate::features::{ContextWork, RequestContext};
+use crate::features::{
+    ContextWork, OrderedFilter, OrderedOverflow, OrderedSpec, RequestContext, StreamWork,
+};
 use crate::outbox::Outbox;
 
 /// What the session does after a handler.
@@ -43,6 +47,8 @@ pub type Handler = fn(&Message, &Context<'_>) -> Flow;
 pub struct Registry {
     handlers: HashMap<&'static str, Handler>,
     work: HashMap<&'static str, ContextWork>,
+    stream_work: HashMap<&'static str, StreamWork>,
+    ordered_work: HashMap<&'static str, OrderedWorker>,
     logged: HashSet<String>,
 }
 
@@ -51,6 +57,8 @@ impl Registry {
         Self {
             handlers: HashMap::new(),
             work: HashMap::new(),
+            stream_work: HashMap::new(),
+            ordered_work: HashMap::new(),
             logged: HashSet::new(),
         }
     }
@@ -61,6 +69,15 @@ impl Registry {
 
     pub fn register_work(&mut self, message_type: &'static str, work: ContextWork) {
         self.work.insert(message_type, work);
+    }
+
+    pub fn register_stream(&mut self, message_type: &'static str, work: StreamWork) {
+        self.stream_work.insert(message_type, work);
+    }
+
+    pub(crate) fn register_ordered(&mut self, message_type: &'static str, spec: OrderedSpec) {
+        self.ordered_work
+            .insert(message_type, OrderedWorker::spawn(message_type, spec));
     }
 
     /// Checks `message` and runs its handler. A type with no handler is
@@ -92,6 +109,18 @@ impl Registry {
         }
         if let Some(work) = self.work.get(kind) {
             return start_work(kind, work, message, context);
+        }
+        if let Some(work) = self.stream_work.get(kind) {
+            return start_stream(kind, work, message, context);
+        }
+        if let Some(worker) = self.ordered_work.get(kind) {
+            let snapshot = context.agent.identity.snapshot();
+            let request_ctx = RequestContext {
+                asset_id: snapshot.asset_id,
+                token: snapshot.token,
+            };
+            worker.enqueue(message.clone(), request_ctx, context.outbox.clone());
+            return Flow::Continue;
         }
         if self.logged.len() < 256 && self.logged.insert(kind.to_owned()) {
             if is_known_message_type(kind) {
@@ -149,6 +178,152 @@ fn start_work(kind: &str, work: &ContextWork, message: &Message, context: &Conte
         context.agent.workers.limit()
     );
     Flow::Close
+}
+
+fn start_stream(kind: &str, work: &StreamWork, message: &Message, context: &Context<'_>) -> Flow {
+    let work = work.clone();
+    let message = message.clone();
+    let outbox = context.outbox.clone();
+    let snapshot = context.agent.identity.snapshot();
+    let request_ctx = RequestContext {
+        asset_id: snapshot.asset_id,
+        token: snapshot.token,
+    };
+    let started = context.agent.workers.try_spawn(kind, move || {
+        if outbox.is_closed() {
+            return;
+        }
+        work(&message, &request_ctx, &outbox);
+    });
+    if started {
+        return Flow::Continue;
+    }
+    log::warn!(
+        "{kind}: {} requests are already running; closing the connection",
+        context.agent.workers.limit()
+    );
+    Flow::Close
+}
+
+struct OrderedItem {
+    message: Message,
+    context: RequestContext,
+    outbox: Outbox,
+}
+
+struct OrderedState {
+    queue: VecDeque<OrderedItem>,
+    closed: bool,
+}
+
+struct OrderedChannel {
+    capacity: usize,
+    state: Mutex<OrderedState>,
+    not_empty: Condvar,
+    not_full: Condvar,
+}
+
+struct OrderedWorker {
+    channel: Arc<OrderedChannel>,
+    wait: std::time::Duration,
+    before_enqueue: Option<OrderedFilter>,
+    on_overflow: Option<OrderedOverflow>,
+}
+
+impl OrderedWorker {
+    fn spawn(kind: &'static str, spec: OrderedSpec) -> Self {
+        let channel = Arc::new(OrderedChannel {
+            capacity: spec.capacity,
+            state: Mutex::new(OrderedState {
+                queue: VecDeque::with_capacity(spec.capacity.min(64)),
+                closed: false,
+            }),
+            not_empty: Condvar::new(),
+            not_full: Condvar::new(),
+        });
+        let worker_chan = Arc::clone(&channel);
+        let work = spec.work;
+        let _ = std::thread::Builder::new()
+            .name(format!("ordered-{kind}"))
+            .spawn(move || {
+                loop {
+                    let item = {
+                        let mut state = worker_chan.state.lock().unwrap_or_else(|e| e.into_inner());
+                        while state.queue.is_empty() && !state.closed {
+                            state = worker_chan
+                                .not_empty
+                                .wait(state)
+                                .unwrap_or_else(|e| e.into_inner());
+                        }
+                        match state.queue.pop_front() {
+                            Some(item) => {
+                                worker_chan.not_full.notify_one();
+                                item
+                            }
+                            None => return,
+                        }
+                    };
+                    if item.outbox.is_closed() {
+                        continue;
+                    }
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        work(&item.message, &item.context, &item.outbox);
+                    }));
+                }
+            });
+        Self {
+            channel,
+            wait: spec.wait,
+            before_enqueue: spec.before_enqueue,
+            on_overflow: spec.on_overflow,
+        }
+    }
+
+    fn enqueue(&self, message: Message, context: RequestContext, outbox: Outbox) {
+        if let Some(filter) = &self.before_enqueue
+            && !filter(&message, &outbox)
+        {
+            return;
+        }
+        let deadline = Instant::now() + self.wait;
+        let mut state = self.channel.state.lock().unwrap_or_else(|e| e.into_inner());
+        while state.queue.len() >= self.channel.capacity && !state.closed && !outbox.is_closed() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                drop(state);
+                if let Some(on_overflow) = &self.on_overflow {
+                    on_overflow(&message, &outbox);
+                }
+                return;
+            }
+            let slice = left.min(std::time::Duration::from_millis(50));
+            let (next, _) = self
+                .channel
+                .not_full
+                .wait_timeout(state, slice)
+                .unwrap_or_else(|e| e.into_inner());
+            state = next;
+        }
+        if state.closed || outbox.is_closed() {
+            return;
+        }
+        state.queue.push_back(OrderedItem {
+            message,
+            context,
+            outbox,
+        });
+        self.channel.not_empty.notify_one();
+    }
+}
+
+impl Drop for OrderedWorker {
+    fn drop(&mut self) {
+        let mut state = self.channel.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.closed = true;
+        state.queue.clear();
+        self.channel.not_empty.notify_all();
+        self.channel.not_full.notify_all();
+    }
 }
 
 fn allowed_while_pending(kind: &str) -> bool {

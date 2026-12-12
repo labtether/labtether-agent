@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use labtether_agent_config::Secret;
 use labtether_protocol::{
@@ -25,6 +26,7 @@ use crate::offers::{
     EDITION_KEY, EDITION_MONITORING, MODE_EXPLICIT, MODE_KEY, Offer, is_no_request_token,
     is_reserved_key, request_offer,
 };
+use crate::outbox::ReplySink;
 use crate::producers::{HubSender, Producer, Stop};
 
 /// A handler run on a worker thread: the request in, the reply (if any) out.
@@ -40,6 +42,31 @@ pub struct RequestContext {
 
 /// A handler run on a worker thread that also receives [`RequestContext`].
 pub type ContextWork = Arc<dyn Fn(&Message, &RequestContext) -> Option<Message> + Send + Sync>;
+
+/// A handler that emits zero, one, or many replies through [`ReplySink`].
+pub type StreamWork = Arc<dyn Fn(&Message, &RequestContext, &dyn ReplySink) + Send + Sync>;
+
+/// Called on the read loop before an ordered message is queued. Returns
+/// `false` when the message was rejected or dropped and should not be queued.
+pub type OrderedFilter = Arc<dyn Fn(&Message, &dyn ReplySink) -> bool + Send + Sync>;
+
+/// Called on the read loop when an ordered handler's bounded queue stays full
+/// past its wait deadline (for example Go's `fileWriteQueue` timeout failure).
+pub type OrderedOverflow = Arc<dyn Fn(&Message, &dyn ReplySink) + Send + Sync>;
+
+/// Called when a Hub WebSocket connection closes, so stateful features (such
+/// as pending file uploads) can drop in-flight work.
+pub type DisconnectHook = Arc<dyn Fn() + Send + Sync>;
+
+/// Registration details for an ordered single-worker handler.
+#[derive(Clone)]
+pub(crate) struct OrderedSpec {
+    pub capacity: usize,
+    pub wait: Duration,
+    pub work: StreamWork,
+    pub before_enqueue: Option<OrderedFilter>,
+    pub on_overflow: Option<OrderedOverflow>,
+}
 
 /// What a feature puts in each heartbeat's `connectors` list. Called for
 /// every heartbeat on the connection's task, so it must return at once
@@ -69,6 +96,9 @@ pub struct Advertised {
 #[derive(Clone, Default)]
 pub struct Features {
     work: Vec<(&'static str, ContextWork)>,
+    stream_work: Vec<(&'static str, StreamWork)>,
+    ordered_work: Vec<(&'static str, OrderedSpec)>,
+    disconnect_hooks: Vec<DisconnectHook>,
     producers: Vec<(&'static str, Producer)>,
     connectors: Vec<Connectors>,
     /// `(key, token)` in the order added: the words of the registered
@@ -161,13 +191,67 @@ impl Features {
         request: &'static str,
         answer: impl Fn(&Message, &RequestContext) -> Option<Message> + Send + Sync + 'static,
     ) {
+        self.register_offer(request);
+        self.work.push((request, Arc::new(answer)));
+    }
+
+    /// Handles `request` on a worker thread with a [`ReplySink`] so it can
+    /// stream multiple reply messages (such as `file.read` chunks) and stop
+    /// early if the connection closes.
+    ///
+    /// # Panics
+    /// As [`Features::on_request`].
+    pub fn on_stream_message(
+        &mut self,
+        request: &'static str,
+        answer: impl Fn(&Message, &RequestContext, &dyn ReplySink) + Send + Sync + 'static,
+    ) {
+        self.register_offer(request);
+        self.stream_work.push((request, Arc::new(answer)));
+    }
+
+    /// Handles `request` on a dedicated single ordered worker thread fed by a
+    /// bounded FIFO queue (`capacity`, blocking up to `wait` when full).
+    /// Preserves WebSocket delivery order (needed for chunked `file.write`
+    /// uploads). When the queue remains full after `wait`, `on_overflow` runs
+    /// if provided.
+    ///
+    /// # Panics
+    /// As [`Features::on_request`].
+    pub fn on_ordered_message(
+        &mut self,
+        request: &'static str,
+        capacity: usize,
+        wait: Duration,
+        answer: impl Fn(&Message, &RequestContext, &dyn ReplySink) + Send + Sync + 'static,
+        before_enqueue: Option<OrderedFilter>,
+        on_overflow: Option<OrderedOverflow>,
+    ) {
+        self.register_offer(request);
+        self.ordered_work.push((
+            request,
+            OrderedSpec {
+                capacity: capacity.max(1),
+                wait,
+                work: Arc::new(answer),
+                before_enqueue,
+                on_overflow,
+            },
+        ));
+    }
+
+    /// Registers a cleanup hook run whenever a Hub WebSocket session ends.
+    pub fn on_disconnect(&mut self, hook: impl Fn() + Send + Sync + 'static) {
+        self.disconnect_hooks.push(Arc::new(hook));
+    }
+
+    fn register_offer(&mut self, request: &'static str) {
         assert!(
             !CORE_TYPES.contains(&request) && !self.handles(request),
             "{request} has two handlers"
         );
         let offer = request_offer(request)
             .unwrap_or_else(|| panic!("{request} has no word in the Hub's rule (offers.rs)"));
-        self.work.push((request, Arc::new(answer)));
         match offer {
             Offer::Metadata(key, token) => self.add_word((key, token)),
             Offer::Capability(token) => self.add_capability(token),
@@ -264,6 +348,8 @@ impl Features {
 
     pub fn handles(&self, request: &str) -> bool {
         self.work.iter().any(|(kind, _)| *kind == request)
+            || self.stream_work.iter().any(|(kind, _)| *kind == request)
+            || self.ordered_work.iter().any(|(kind, _)| *kind == request)
     }
 
     /// The handler for `request`, for tests that call it directly without
@@ -284,7 +370,12 @@ impl Features {
     }
 
     pub fn message_types(&self) -> Vec<&'static str> {
-        self.work.iter().map(|(kind, _)| *kind).collect()
+        self.work
+            .iter()
+            .map(|(kind, _)| *kind)
+            .chain(self.stream_work.iter().map(|(kind, _)| *kind))
+            .chain(self.ordered_work.iter().map(|(kind, _)| *kind))
+            .collect()
     }
 
     /// The heartbeat metadata and `capabilities` list for this build:
@@ -317,5 +408,19 @@ impl Features {
 
     pub(crate) fn work(&self) -> impl Iterator<Item = &(&'static str, ContextWork)> {
         self.work.iter()
+    }
+
+    pub(crate) fn stream_work(&self) -> impl Iterator<Item = &(&'static str, StreamWork)> {
+        self.stream_work.iter()
+    }
+
+    pub(crate) fn ordered_work(&self) -> impl Iterator<Item = &(&'static str, OrderedSpec)> {
+        self.ordered_work.iter()
+    }
+
+    pub(crate) fn notify_disconnect(&self) {
+        for hook in &self.disconnect_hooks {
+            hook();
+        }
     }
 }

@@ -49,6 +49,13 @@ On Linux, the `labtether-agent-rs` binary:
     `SIGKILL`, `SIGINT`, or `SIGHUP` through safe `rustix::process::kill_process`;
   - `wol.send`: builds the 102-byte magic packet and sends it over UDP
     (`255.255.255.255:9` by default);
+  - `file.list`, `file.read`, `file.write`, `file.mkdir`, `file.delete`,
+    `file.rename`, `file.copy`, and `file.search`: Linux file manager confined
+    through kernel-enforced `openat2(..., RESOLVE_BENEATH)` (`home` or `full`
+    via `LABTETHER_FILES_ROOT_MODE` / `files_root_mode`), bounded directory
+    listing, non-blocking chunked reads, ordered atomic uploads with idle
+    expiry and crash-leftover tracking (`upload-temp/`), bounded recursive
+    copy, and glob search;
 - answers service, package, and host power operations on Linux by running
   the programs the Go agent runs, with its arguments, timeouts, output limits
   and error replies:
@@ -220,9 +227,9 @@ set a `cap_*` key itself. On Linux that is `cap_disks=list`,
 (else `list`); with `systemctl` on `PATH` `cap_services=list,action`; with
 a package manager `cap_packages=list,action` (or `list` with only
 `dpkg-query`/`rpm`); with `journalctl` `cap_logs=stored,query,stream`,
-without it `cap_logs=stored`; and with `/usr/bin/systemctl` present,
-`"power"` in heartbeat `capabilities` and `power_actions=reboot,shutdown`
-in metadata.
+without it `cap_logs=stored`; and with `/usr/bin/systemctl` present, `"power"` in heartbeat `capabilities` and
+`power_actions=reboot,shutdown` in metadata; and `"files"` in heartbeat
+`capabilities` for the Linux file manager.
 A page whose program is missing is not registered and sends no `cap_*` key
 (Go sends an empty value and answers with an error).
 The host keys are Go's: `network_backend=ifconfig` and
@@ -375,7 +382,7 @@ feature this agent does not have, so ignoring it changes nothing today; each
 must be read when its feature arrives: `LABTETHER_AUTO_UPDATE` (no
 self-update; the apps set it to `false`),
 `LABTETHER_DOCKER_*` (on macOS only; read on Linux),
-`LABTETHER_FILES_ROOT_MODE`,
+`LABTETHER_FILES_ROOT_MODE` (on macOS only; read on Linux),
 `LABTETHER_LOG_STREAM_ENABLED` (on macOS only; read on Linux),
 `LABTETHER_WEBRTC_*`,
 `LABTETHER_CAPTURE_FPS` and on macOS the `LABTETHER_SERVICES_DISCOVERY_*`
@@ -388,12 +395,12 @@ This binary is not hardened and not a replacement for the Go agent:
 
 - outbound network rules (`crates/security/src/outbound.rs`) apply to
   enrollment POSTs and NPM proxy requests (matching Go's `enroll.go` and
-  `npm.go`), plus Go's log value sanitizer (`log_sanitize.rs`); file scope
-  comes with the Files page;
+  `npm.go`), plus Go's log value sanitizer (`log_sanitize.rs`); Linux file
+  scope uses kernel `openat2(..., RESOLVE_BENEATH)`;
 - no `cap_*` words for pages this agent does not answer;
 - no `df -kP` fallback: when `/proc/mounts` cannot be read, `disk.list`
   replies with an error saying so (Go runs `df` then);
-- remaining actions not yet ported: `files.*`, Docker/Compose actions, and
+- remaining actions not yet ported: Docker/Compose actions and
   `agent.settings.apply` are not advertised, so the Hub does not send them;
   one that arrives anyway is ignored and logged once at debug level;
 - no HTTP heartbeat while the WebSocket is down;
@@ -406,7 +413,7 @@ This binary is not hardened and not a replacement for the Go agent:
   a Unix socket (Go also reads an http(s) endpoint);
 - web service probes and proxy API requests read no `HTTP_PROXY` variable,
   speak HTTP/1.1 only and open a connection per request;
-- no terminal, files or Remote View pages;
+- no terminal or Remote View pages;
 - a stream line of 256 KiB or more: this agent skips it and goes on, as
   the Go agent does from its fix for that line; a Go agent without the fix
   stops streaming there until it restarts;
