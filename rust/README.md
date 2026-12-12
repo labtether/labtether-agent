@@ -84,7 +84,7 @@ On Linux, the `labtether-agent-rs` binary:
     read-only/secret-path checks, 30 s default / 5 min max timeout, 64 KiB
     output cap, 1 s pipe drain bound, and real exit codes in `command.result`;
   - `terminal.probe`, `terminal.start`, `terminal.data`, `terminal.resize`,
-    `terminal.close`, and `terminal.tmux_kill`: up to 10 concurrent interactive
+    `terminal.close`, and `terminal.tmux.kill`: up to 10 concurrent interactive
     PTY shell sessions (using `portable-pty` through `CommandPolicy`), tmux
     >= 3.2 control mode (`tmux -u -C`) with scroll-back redraw, terminal query
     filtering, and flood skipping, plus tmux PTY fallback and detach detection

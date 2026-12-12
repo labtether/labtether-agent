@@ -61,7 +61,7 @@ const HUB_CAPABILITIES: &[(&str, &str)] = &[
     ("terminal.data", "terminal"),
     ("terminal.resize", "terminal"),
     ("terminal.close", "terminal"),
-    ("terminal.tmux_kill", "terminal"),
+    ("terminal.tmux.kill", "terminal"),
 ];
 
 /// Advertised tokens that make the Hub send nothing: it reads the logs it
@@ -309,7 +309,7 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
         "terminal.probe",
         "terminal.resize",
         "terminal.start",
-        "terminal.tmux_kill",
+        "terminal.tmux.kill",
         "users.list",
         "webservice.sync",
         "wol.send",
