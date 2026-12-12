@@ -31,7 +31,11 @@ pub mod lists;
 #[cfg(target_os = "linux")]
 mod parse;
 #[cfg(target_os = "linux")]
+mod piped;
+#[cfg(target_os = "linux")]
 mod policy;
+#[cfg(target_os = "linux")]
+mod pty;
 #[cfg(target_os = "linux")]
 mod readonly;
 #[cfg(target_os = "linux")]
@@ -53,7 +57,11 @@ pub use goerror::{GoOutcome, exit_error, go_outcome};
 #[cfg(target_os = "linux")]
 pub use parse::{normalize_executable_name, parse_command_line};
 #[cfg(target_os = "linux")]
+pub use piped::{PipedChild, PipedKiller};
+#[cfg(target_os = "linux")]
 pub use policy::CommandPolicy;
+#[cfg(target_os = "linux")]
+pub use pty::{PtyKiller, PtyMasterHandle, PtyParts, PtySession};
 #[cfg(target_os = "linux")]
 pub use run::{Capture, DEFAULT_WAIT_DELAY, Finished, RunError, RunRequest};
 #[cfg(target_os = "linux")]

@@ -83,6 +83,12 @@ On Linux, the `labtether-agent-rs` binary:
   - `command.request`: token capability check, `CommandPolicy` shell/exec/
     read-only/secret-path checks, 30 s default / 5 min max timeout, 64 KiB
     output cap, 1 s pipe drain bound, and real exit codes in `command.result`;
+  - `terminal.probe`, `terminal.start`, `terminal.data`, `terminal.resize`,
+    `terminal.close`, and `terminal.tmux_kill`: up to 10 concurrent interactive
+    PTY shell sessions (using `portable-pty` through `CommandPolicy`), tmux
+    >= 3.2 control mode (`tmux -u -C`) with scroll-back redraw, terminal query
+    filtering, and flood skipping, plus tmux PTY fallback and detach detection
+    (`terminal_reports_tmux_detach=true`);
 - answers two more pages on Linux, each program through the command rules:
   - `users.list`: runs `who` and reads its lines as Go does, login times in
     the host's zone (`TZ`, else `/etc/localtime`, read with Go's rules)
@@ -244,8 +250,10 @@ a package manager `cap_packages=list,action` (or `list` with only
 `dpkg-query`/`rpm`); with `journalctl` `cap_logs=stored,query,stream`,
 without it `cap_logs=stored`; when Docker is reachable at start,
 `cap_docker=manage`; and with `/usr/bin/systemctl` present, `"power"` in heartbeat `capabilities` and
-`power_actions=reboot,shutdown` in metadata; and `"files"` in heartbeat
-`capabilities` for the Linux file manager.
+`power_actions=reboot,shutdown` in metadata; `"files"` in heartbeat
+`capabilities` for the Linux file manager; and `"terminal"` in heartbeat
+`capabilities` with `terminal_reports_tmux_detach=true` for interactive
+terminal sessions.
 A page whose program is missing is not registered and sends no `cap_*` key
 (Go sends an empty value and answers with an error).
 The host keys are Go's: `network_backend=ifconfig` and

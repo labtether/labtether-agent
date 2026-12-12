@@ -56,6 +56,12 @@ const HUB_CAPABILITIES: &[(&str, &str)] = &[
     ("file.rename", "files"),
     ("file.copy", "files"),
     ("file.search", "files"),
+    ("terminal.probe", "terminal"),
+    ("terminal.start", "terminal"),
+    ("terminal.data", "terminal"),
+    ("terminal.resize", "terminal"),
+    ("terminal.close", "terminal"),
+    ("terminal.tmux_kill", "terminal"),
 ];
 
 /// Advertised tokens that make the Hub send nothing: it reads the logs it
@@ -70,6 +76,7 @@ const BACKENDS: &[(&str, &[&str])] = &[
     ("network_action_backend", &["netplan", "nmcli", "none"]),
     ("power_actions", &["reboot,shutdown"]),
     ("service_backend", &["systemd", "none"]),
+    ("terminal_reports_tmux_detach", &["true"]),
     (
         "package_backend",
         &[
@@ -256,6 +263,7 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
         ("cap_web_services", "sync"),
         ("cap_wol", "send"),
         ("network_backend", "ifconfig"),
+        ("terminal_reports_tmux_detach", "true"),
     ]
     .iter()
     .chain(words_too)
@@ -267,7 +275,7 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
     want.sort();
     assert_eq!(got_words, want, "{}", tools.path());
 
-    let mut want_caps = vec!["files".to_owned()];
+    let mut want_caps = vec!["files".to_owned(), "terminal".to_owned()];
     if has_power {
         want_caps.push("power".to_owned());
     }
@@ -296,6 +304,12 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
         "process.list",
         "ssh_key.install",
         "ssh_key.remove",
+        "terminal.close",
+        "terminal.data",
+        "terminal.probe",
+        "terminal.resize",
+        "terminal.start",
+        "terminal.tmux_kill",
         "users.list",
         "webservice.sync",
         "wol.send",

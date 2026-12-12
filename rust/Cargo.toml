@@ -34,6 +34,9 @@ hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"
 # Already in the macOS build through rustix and tokio.
 libc = "0.2.191"
 log = "0.4.35"
+# Interactive PTY sessions (Linux now; Windows ConPTY / full macOS later).
+# Excluded from the macOS App Store monitoring edition.
+portable-pty = "0.9.0"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 # Safe system calls for the Linux readers: statfs, the route netlink socket,

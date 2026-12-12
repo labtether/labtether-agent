@@ -62,6 +62,8 @@ mod ssh_keys;
 #[cfg(target_os = "linux")]
 mod tailscale;
 #[cfg(target_os = "linux")]
+mod terminal;
+#[cfg(target_os = "linux")]
 mod users;
 #[cfg(target_os = "linux")]
 mod webservices;
@@ -119,6 +121,7 @@ pub const COMMAND_PAGES: &[fn(&mut Features, &Settings, &Commands)] = &[
     remote_command::register,
     services::register,
     tailscale::register,
+    terminal::register,
     users::register,
 ];
 

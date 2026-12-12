@@ -18,7 +18,9 @@ use labtether_protocol::{
     MSG_FILE_MKDIR, MSG_FILE_READ, MSG_FILE_RENAME, MSG_FILE_SEARCH, MSG_FILE_WRITE,
     MSG_JOURNAL_QUERY, MSG_NETWORK_ACTION, MSG_NETWORK_LIST, MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST,
     MSG_POWER_ACTION, MSG_PROCESS_KILL, MSG_PROCESS_LIST, MSG_SERVICE_ACTION, MSG_SERVICE_LIST,
-    MSG_SSH_KEY_INSTALL, MSG_SSH_KEY_REMOVE, MSG_USERS_LIST, MSG_WEBSERVICE_SYNC, MSG_WOL_SEND,
+    MSG_SSH_KEY_INSTALL, MSG_SSH_KEY_REMOVE, MSG_TERMINAL_CLOSE, MSG_TERMINAL_DATA,
+    MSG_TERMINAL_PROBE, MSG_TERMINAL_RESIZE, MSG_TERMINAL_START, MSG_TERMINAL_TMUX_KILL,
+    MSG_USERS_LIST, MSG_WEBSERVICE_SYNC, MSG_WOL_SEND,
 };
 
 /// The key that tells the Hub the advertisement is complete, and its only
@@ -126,6 +128,12 @@ const REQUEST_OFFERS: &[(&str, Offer)] = &[
         MSG_AGENT_SETTINGS_APPLY,
         Offer::Metadata("cap_settings", "apply"),
     ),
+    (MSG_TERMINAL_PROBE, Offer::Capability("terminal")),
+    (MSG_TERMINAL_START, Offer::Capability("terminal")),
+    (MSG_TERMINAL_DATA, Offer::Capability("terminal")),
+    (MSG_TERMINAL_RESIZE, Offer::Capability("terminal")),
+    (MSG_TERMINAL_CLOSE, Offer::Capability("terminal")),
+    (MSG_TERMINAL_TMUX_KILL, Offer::Capability("terminal")),
 ];
 
 /// Tokens that make the Hub send nothing, so no handler stands behind
