@@ -24,15 +24,12 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub fn register(features: &mut Features, _settings: &Settings, commands: &Commands) {
     for (key, value) in collect(&commands.policy) {
-        features.advertise(key, value);
+        features.advertise(&key, &value);
     }
 }
 
 fn run_tailscale(policy: &CommandPolicy, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
-    let mut request = RunRequest::new(
-        "tailscale",
-        args.iter().map(|arg| (*arg).to_owned()).collect(),
-    );
+    let mut request = RunRequest::new("tailscale", args.iter().copied());
     request.timeout = Some(timeout);
     let outcome = go_outcome(policy.run(&request), request.output_limit);
     (outcome.error.is_none() && !outcome.output.is_empty()).then_some(outcome.output)
