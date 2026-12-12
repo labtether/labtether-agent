@@ -201,3 +201,95 @@ fn proxy_settings_follow_go() {
     assert_eq!(t.outbound.schemes, ["https", "wss", "http", "ws"]);
     assert_eq!(t.outbound.allow_private, None);
 }
+
+// Faults: LAN scan turned on by default or affected by low-power mode;
+// agent-config.json values not read or overriding a pinned environment
+// variable; invalid or public CIDR entries kept in part instead of voiding
+// the list; CIDR masking, deduplication or string sort differing from Go;
+// leading-zero prefix bits or IPv6 zones accepted; max_hosts outside
+// 1..=1024 not falling back to 64.
+#[test]
+fn lan_scan_settings_follow_go() {
+    use crate::web_lan_scan::normalize_cidr_list;
+    const ON: &str = "LABTETHER_SERVICES_DISCOVERY_LAN_SCAN_ENABLED";
+    const CIDRS: &str = "LABTETHER_SERVICES_DISCOVERY_LAN_SCAN_CIDRS";
+    const PORTS: &str = "LABTETHER_SERVICES_DISCOVERY_LAN_SCAN_PORTS";
+    const MAX: &str = "LABTETHER_SERVICES_DISCOVERY_LAN_SCAN_MAX_HOSTS";
+
+    let defaults = settings(&[], None).lan_scan;
+    assert!(!defaults.enabled);
+    assert!(defaults.cidrs.is_empty());
+    assert!(defaults.ports.is_empty());
+    assert_eq!(defaults.max_hosts, 64);
+
+    // Low-power mode does not pin or alter LAN scan settings.
+    let file = Some(
+        r#"{"services_discovery_lan_scan_enabled":"true",
+            "services_discovery_lan_scan_cidrs":"172.16.5.9/24, 10.0.0.5/24",
+            "services_discovery_lan_scan_ports":"8443;80 8443",
+            "services_discovery_lan_scan_max_hosts":"128"}"#,
+    );
+    let from_file = settings(&[("LABTETHER_LOW_POWER_MODE", "true")], file).lan_scan;
+    assert!(from_file.enabled);
+    assert_eq!(from_file.cidrs, vec!["10.0.0.0/24", "172.16.5.0/24"]);
+    assert_eq!(from_file.ports, vec![80, 8443]);
+    assert_eq!(from_file.max_hosts, 128);
+
+    // Environment pins win over agent-config.json even when invalid.
+    let pinned = settings(
+        &[
+            (ON, "false"),
+            (CIDRS, "127.0.0.1/32,8.8.8.0/24"),
+            (PORTS, "80,bad"),
+            (MAX, "2000"),
+        ],
+        file,
+    )
+    .lan_scan;
+    assert!(!pinned.enabled);
+    assert!(pinned.cidrs.is_empty());
+    assert!(pinned.ports.is_empty());
+    assert_eq!(pinned.max_hosts, 64);
+
+    // Blank env variables do not pin over the file.
+    let blank_env = settings(&[(ON, " "), (CIDRS, " "), (PORTS, " "), (MAX, " ")], file).lan_scan;
+    assert_eq!(blank_env, from_file);
+
+    // Unparsable env bool resets to false even when the file says true.
+    assert!(!settings(&[(ON, "maybe")], file).lan_scan.enabled);
+    assert_eq!(settings(&[(MAX, "0")], file).lan_scan.max_hosts, 64);
+    assert_eq!(settings(&[(MAX, "-5")], file).lan_scan.max_hosts, 64);
+    assert_eq!(settings(&[(MAX, "+1024")], file).lan_scan.max_hosts, 1024);
+
+    // Direct CIDR normalization edge cases against Go's netip.ParsePrefix.
+    assert_eq!(normalize_cidr_list("  "), Some(vec![]));
+    assert_eq!(
+        normalize_cidr_list(
+            "169.254.1.9/24, 127.0.0.5/28; 172.31.255.9/24\n10.0.0.5/24\tfe80::1/64,fc00::1/64,::1/128,::ffff:127.0.0.1/128"
+        ),
+        Some(vec![
+            "10.0.0.0/24".to_owned(),
+            "127.0.0.0/28".to_owned(),
+            "169.254.1.0/24".to_owned(),
+            "172.31.255.0/24".to_owned(),
+            "::1/128".to_owned(),
+            "::ffff:127.0.0.1/128".to_owned(),
+            "fc00::/64".to_owned(),
+            "fe80::/64".to_owned(),
+        ])
+    );
+    for rejected in [
+        "8.8.8.0/24",
+        "172.15.0.0/16",
+        "172.32.0.0/16",
+        "100.64.0.0/10",
+        "2001:db8::/32",
+        "10.0.0.0/08",
+        "10.0.0.0/+24",
+        "010.0.0.0/24",
+        "fe80::1%eth0/64",
+        "127.0.0.1/32,8.8.8.8/32",
+    ] {
+        assert_eq!(normalize_cidr_list(rejected), None, "{rejected}");
+    }
+}

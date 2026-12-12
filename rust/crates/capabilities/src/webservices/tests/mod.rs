@@ -7,6 +7,7 @@
 //! fault it catches.
 
 mod client;
+mod lan_scan;
 mod pages;
 mod proxy;
 mod proxy_api;

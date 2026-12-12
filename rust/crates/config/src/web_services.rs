@@ -18,12 +18,13 @@
 //! with any bad entry gives the default ports, as Go's
 //! `NormalizeDiscoveryPortListValue` failing.
 //!
-//! The reverse-proxy settings are in `web_proxy.rs`; the LAN scan's come
-//! with the part that reads them.
+//! The reverse-proxy settings are in `web_proxy.rs`; the LAN scan's are in
+//! `web_lan_scan.rs`.
 
 use std::time::Duration;
 
 use crate::env::{Environment, parse_duration_or, parse_go_bool};
+use crate::web_lan_scan::{self, FileLanScan, LanScanSettings};
 use crate::web_proxy::{self, FileProxy, ProxySettings};
 
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(60);
@@ -44,6 +45,7 @@ pub struct WebServiceSettings {
     /// Go's `ServicesDiscoveryDockerEnabled`.
     pub docker_enabled: bool,
     pub port_scan: PortScanSettings,
+    pub lan_scan: LanScanSettings,
     pub proxy: ProxySettings,
 }
 
@@ -65,6 +67,7 @@ pub(crate) struct FileServices {
     pub port_scan_include_listening: Option<bool>,
     /// A valid list (Go drops a bad one when it reads the file).
     pub port_scan_ports: Option<Vec<u16>>,
+    pub lan_scan: FileLanScan,
     pub proxy: FileProxy,
 }
 
@@ -111,6 +114,7 @@ pub(crate) fn load(env: &Environment, file: &FileServices, low_power: bool) -> W
         interval,
         docker_enabled,
         port_scan: port_scan(env, file, low_power),
+        lan_scan: web_lan_scan::load(env, &file.lan_scan),
         proxy: web_proxy::load(env, &file.proxy),
     }
 }

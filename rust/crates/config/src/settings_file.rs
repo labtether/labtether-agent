@@ -11,6 +11,7 @@ use crate::LogLevel;
 use crate::docker::FileDocker;
 use crate::env::parse_go_bool;
 use crate::files::{self, MAX_STATE_FILE_BYTES};
+use crate::web_lan_scan::{FileLanScan, normalize_cidr_list, parse_max_hosts};
 use crate::web_proxy::FileProxy;
 use crate::web_services::{FileServices, normalize_port_list};
 
@@ -26,6 +27,10 @@ pub(crate) const KEY_SERVICES_DOCKER_ENABLED: &str = "services_discovery_docker_
 pub(crate) const KEY_PORT_SCAN_ENABLED: &str = "services_discovery_port_scan_enabled";
 pub(crate) const KEY_PORT_SCAN_LISTENING: &str = "services_discovery_port_scan_include_listening";
 pub(crate) const KEY_PORT_SCAN_PORTS: &str = "services_discovery_port_scan_ports";
+pub(crate) const KEY_LAN_SCAN_ENABLED: &str = "services_discovery_lan_scan_enabled";
+pub(crate) const KEY_LAN_SCAN_CIDRS: &str = "services_discovery_lan_scan_cidrs";
+pub(crate) const KEY_LAN_SCAN_PORTS: &str = "services_discovery_lan_scan_ports";
+pub(crate) const KEY_LAN_SCAN_MAX_HOSTS: &str = "services_discovery_lan_scan_max_hosts";
 pub(crate) const KEY_PROXY_ENABLED: &str = "services_discovery_proxy_enabled";
 pub(crate) const KEY_PROXY_TRAEFIK: &str = "services_discovery_proxy_traefik_enabled";
 pub(crate) const KEY_PROXY_CADDY: &str = "services_discovery_proxy_caddy_enabled";
@@ -115,6 +120,12 @@ fn parse_values(values: &BTreeMap<String, String>) -> FileValues {
             port_scan_enabled: get(KEY_PORT_SCAN_ENABLED).and_then(parse_go_bool),
             port_scan_include_listening: get(KEY_PORT_SCAN_LISTENING).and_then(parse_go_bool),
             port_scan_ports: get(KEY_PORT_SCAN_PORTS).and_then(normalize_port_list),
+            lan_scan: FileLanScan {
+                enabled: get(KEY_LAN_SCAN_ENABLED).and_then(parse_go_bool),
+                cidrs: get(KEY_LAN_SCAN_CIDRS).and_then(normalize_cidr_list),
+                ports: get(KEY_LAN_SCAN_PORTS).and_then(normalize_port_list),
+                max_hosts: get(KEY_LAN_SCAN_MAX_HOSTS).and_then(parse_max_hosts),
+            },
             proxy: FileProxy {
                 enabled: get(KEY_PROXY_ENABLED).and_then(parse_go_bool),
                 traefik: get(KEY_PROXY_TRAEFIK).and_then(parse_go_bool),

@@ -8,16 +8,15 @@
 //!
 //! Services on the host outside Docker come from the local port scan
 //! (`scan.rs`): Go's default ports and the listening ones, dialled on the
-//! host's own address only. Reverse proxies (Traefik, Caddy, Nginx Proxy
-//! Manager) found among the containers give services their proxied URLs
-//! and add the routes to services not found otherwise (`proxy/`,
-//! `routes.rs`).
+//! host's own address only. Configured private/local CIDR ranges are
+//! scanned by the LAN scan (`lan_scan.rs`), off by default. Reverse proxies
+//! (Traefik, Caddy, Nginx Proxy Manager) found among the containers give
+//! services their proxied URLs and add the routes to services not found
+//! otherwise (`proxy/`, `routes.rs`).
 //!
 //! The report needs no capability word: the Hub takes it from any agent.
 //! `webservice.sync` (the page's sync) runs one cycle at once
 //! (`sync.rs`); its handler advertises `cap_web_services=sync`.
-//! The LAN scan is a later part; the report says its source is not
-//! enabled.
 //!
 //! Timers as Go's `Run`: the host's address is read once at start and a
 //! cycle runs every `LABTETHER_SERVICES_DISCOVERY_INTERVAL` (60 s by
@@ -36,6 +35,7 @@ mod fingerprint;
 mod gourl;
 mod health;
 mod labtether;
+mod lan_scan;
 mod location;
 mod pages;
 mod proxy;
@@ -134,6 +134,7 @@ fn run(
     log::info!("{name}: Web service collector enabled (host IP: {host_ip})");
     let mut collector = Collector::new(host_ip, config.docker_enabled, config.interval);
     collector.scan = config.port_scan.clone();
+    collector.lan_scan = config.lan_scan.clone();
     collector.proxy = Providers::new(&config.proxy);
     let mut ticker = Ticker::new(config.interval, started);
     let clock = SystemTime::now;
