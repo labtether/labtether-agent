@@ -41,6 +41,26 @@ class QAContractSelectorTests(unittest.TestCase):
         selected, _ = SELECTOR.select(MANIFEST, ["docs/operator-guide.md"], False)
         self.assertEqual(selected, [])
 
+    def test_rust_only_change_skips_go_checks(self):
+        # Fault guarded: Rust-only PRs running the full Go test/gosec suite
+        # unnecessarily, or Go/workflow changes accidentally skipping Go checks.
+        self.assertFalse(
+            SELECTOR.go_checks_required(["rust/crates/core/src/agent.rs", "CHANGELOG.md"], False)
+        )
+        self.assertTrue(
+            SELECTOR.go_checks_required(
+                ["rust/crates/core/src/agent.rs", "internal/agentcore/run.go"], False
+            )
+        )
+        self.assertTrue(
+            SELECTOR.go_checks_required(
+                ["rust/crates/core/src/agent.rs", ".github/workflows/ci.yml"], False
+            )
+        )
+        self.assertTrue(
+            SELECTOR.go_checks_required(["rust/crates/core/src/agent.rs"], True)
+        )
+
     def test_unmapped_high_risk_path_fails_closed(self):
         manifest = {
             "schema_version": 1,
