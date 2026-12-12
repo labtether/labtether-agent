@@ -15,6 +15,7 @@ thiserror.workspace = true
 # policy and log sanitization compile on every platform without subprocesses.
 [target.'cfg(target_os = "linux")'.dependencies]
 labtether-agent-platform.workspace = true
+portable-pty.workspace = true
 
 [dev-dependencies]
 serde.workspace = true

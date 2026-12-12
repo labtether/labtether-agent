@@ -122,6 +122,18 @@ impl CommandPolicy {
         }
     }
 
+    /// Go's `NewAgentPathCommandContext`: validates the program name against
+    /// the exec rules without requiring an absolute path to match `PATH`
+    /// (for paths chosen by the agent itself, such as `$SHELL` or `/bin/sh`).
+    /// Never pass Hub message input here.
+    pub(crate) fn validate_agent_path(&self, name: &str) -> Result<(), Refusal> {
+        self.validate_exec_name(name)?;
+        if name.contains(['/', '\\']) && !gopath::is_abs(name) {
+            return Err(Refusal::ExecNotFullPath(name.to_owned()));
+        }
+        Ok(())
+    }
+
     /// Go's `validateExecName`: the program's name against the blocked list
     /// and the allowlist. The flag is false when the allowlist is off with
     /// accept-risk; then the folder is not checked either.

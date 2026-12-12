@@ -222,7 +222,7 @@ impl CommandPolicy {
 
     /// Go's `exec.Command` lookup: only a bare name (its own `Base`) is
     /// looked up in the agent's `PATH`; anything else is used as given.
-    fn resolve(&self, program: &str) -> Result<PathBuf, RunError> {
+    pub(crate) fn resolve(&self, program: &str) -> Result<PathBuf, RunError> {
         if gopath::base(program) != program {
             return Ok(PathBuf::from(program));
         }
