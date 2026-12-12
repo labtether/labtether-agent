@@ -117,6 +117,20 @@ def select(manifest: dict, paths: list[str], full: bool) -> tuple[list[str], dic
     return selected, reasons
 
 
+PROSE_NAMES = {"README.md", "CHANGELOG.md", "AGENTS.md", "CLAUDE.md", "LICENSE"}
+
+
+def go_checks_required(paths: list[str], full: bool) -> bool:
+    if full:
+        return True
+    return any(
+        path not in PROSE_NAMES
+        and not (path.startswith(("docs/", "notes/")) and path.endswith(".md"))
+        and not path.startswith("rust/")
+        for path in paths
+    )
+
+
 def _write_outputs(path: Path, contract_ids: list[str], selected: set[str]) -> None:
     with path.open("a", encoding="utf-8") as handle:
         for contract_id in sorted(contract_ids):
@@ -155,12 +169,7 @@ def main() -> int:
         output_path = Path(os.environ["GITHUB_OUTPUT"])
     if output_path is not None:
         _write_outputs(output_path, list(manifest["contracts"]), selected_set)
-        prose_names = {"README.md", "CHANGELOG.md", "AGENTS.md", "CLAUDE.md", "LICENSE"}
-        checks_required = args.full or any(
-            path not in prose_names
-            and not (path.startswith(("docs/", "notes/")) and path.endswith(".md"))
-            for path in paths
-        )
+        checks_required = go_checks_required(paths, args.full)
         with output_path.open("a", encoding="utf-8") as handle:
             handle.write(f"checks_required={str(checks_required).lower()}\n")
 
