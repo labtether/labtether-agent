@@ -187,9 +187,14 @@ pub const IGNORED_APP_VARIABLES: &[&str] = &[
     "LABTETHER_SERVICES_DISCOVERY_PORT_SCAN_INCLUDE_LISTENING",
     #[cfg(target_os = "macos")]
     "LABTETHER_SERVICES_DISCOVERY_PORT_SCAN_PORTS",
+    // Read on Linux, where the web service page scans configured LAN CIDRs.
+    #[cfg(target_os = "macos")]
     "LABTETHER_SERVICES_DISCOVERY_LAN_SCAN_ENABLED",
+    #[cfg(target_os = "macos")]
     "LABTETHER_SERVICES_DISCOVERY_LAN_SCAN_CIDRS",
+    #[cfg(target_os = "macos")]
     "LABTETHER_SERVICES_DISCOVERY_LAN_SCAN_PORTS",
+    #[cfg(target_os = "macos")]
     "LABTETHER_SERVICES_DISCOVERY_LAN_SCAN_MAX_HOSTS",
 ];
 

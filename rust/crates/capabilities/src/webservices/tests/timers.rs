@@ -8,8 +8,8 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use labtether_agent_config::ProxySettings;
 use labtether_agent_config::web_services::{PortScanSettings, WebServiceSettings};
+use labtether_agent_config::{LanScanSettings, ProxySettings};
 use labtether_agent_core::Stop;
 use serde_json::{Value, json};
 
@@ -37,6 +37,7 @@ fn reports(
             include_listening: false,
             ports: vec![1],
         },
+        lan_scan: LanScanSettings::default(),
         // The source on, every provider off: nothing to ask.
         proxy: ProxySettings {
             enabled: true,
@@ -162,6 +163,7 @@ fn sync_runs_one_cycle_per_request_at_once() {
         interval: INTERVAL,
         docker_enabled: true,
         port_scan: PortScanSettings::default(),
+        lan_scan: LanScanSettings::default(),
         proxy: ProxySettings::default(),
     };
     let (done, ended) = mpsc::channel();

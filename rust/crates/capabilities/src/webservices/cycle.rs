@@ -5,19 +5,17 @@
 //! again when the container list fails, the reverse proxies' routes (when
 //! on: services get their proxied URLs, routes to nothing found become
 //! services of their own, and the last report's proxy services are kept
-//! while a provider fails), the local port scan (when on), the
-//! recognition probes (names for unknown services and the connector
-//! suggestions' `compat_*` metadata), LabTether naming, health checks,
-//! then one `webservice.report` with the asset ID in use when it is sent.
-//!
-//! Go also runs a LAN scan; that comes in a later part, so its source is
-//! reported as not enabled.
+//! while a provider fails), the local port scan (when on), the LAN CIDR
+//! scan (when on), the recognition probes (names for unknown services and
+//! the connector suggestions' `compat_*` metadata), LabTether naming,
+//! health checks, then one `webservice.report` with the asset ID in use
+//! when it is sent.
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use labtether_agent_config::PortScanSettings;
+use labtether_agent_config::{LanScanSettings, PortScanSettings};
 use labtether_agent_core::{HubSender, OnStop, Stop};
 use labtether_agent_platform::gotime::rfc3339;
 use labtether_protocol::{
@@ -31,7 +29,7 @@ use super::health::{HealthCache, Prober};
 use super::proxy::Providers;
 use super::proxy::api::ProxyApi;
 use super::scan::ScanHost;
-use super::{containers, labtether, routes, scan};
+use super::{containers, labtether, lan_scan, routes, scan};
 use crate::docker::engine::{self, EngineApi};
 use crate::docker::raw::Container;
 
@@ -109,6 +107,8 @@ pub(crate) struct Collector {
     pub docker_enabled: bool,
     /// Go's `PortScan*` settings; off unless set.
     pub scan: PortScanSettings,
+    /// Go's `LANScan*` settings; off unless set.
+    pub lan_scan: LanScanSettings,
     /// Go's proxy providers; none (and the source off) unless set.
     pub proxy: Providers,
     health: HealthCache,
@@ -124,6 +124,7 @@ impl Collector {
             host_ip,
             docker_enabled,
             scan: PortScanSettings::default(),
+            lan_scan: LanScanSettings::default(),
             proxy: Providers::new(&labtether_agent_config::ProxySettings::default()),
             health: HealthCache::new(interval),
             recognizer: Recognizer::default(),
@@ -269,6 +270,26 @@ impl Collector {
             },
         );
         services.extend(scanned);
+        let lan_started = Instant::now();
+        let lan_scanned = runner.run(lan_scan::services(
+            &self.lan_scan,
+            &asset,
+            &services,
+            host,
+            prober,
+        ));
+        let Some(lan_scanned) = lan_scanned else {
+            return;
+        };
+        sources.insert(
+            "lan_scan".to_owned(),
+            WebServiceDiscoverySourceStat {
+                enabled: self.lan_scan.enabled,
+                duration_ms: millis_since(lan_started),
+                services_found: i64::try_from(lan_scanned.len()).unwrap_or(i64::MAX),
+            },
+        );
+        services.extend(lan_scanned);
         let mut services = dedupe(services);
         let (recognizer, health) = (&mut self.recognizer, &mut self.health);
         let checked = runner.run(async {

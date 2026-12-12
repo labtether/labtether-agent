@@ -173,8 +173,11 @@ On Linux, the `labtether-agent-rs` binary:
   fails. `LABTETHER_SERVICES_DISCOVERY_PROXY_ENABLED` (or Go's older
   `LABTETHER_PROXY_DISABLED`) and `_PROXY_TRAEFIK_ENABLED`,
   `_CADDY_ENABLED`, `_NPM_ENABLED` turn them off. No probe goes to a URL
-  Go cannot parse (a proxy backend such as `{upstream}:3000`). The report
-  says the LAN scan source is not enabled.
+  Go cannot parse (a proxy backend such as `{upstream}:3000`). When enabled,
+  the LAN CIDR scan (`webservices/lan_scan.rs`) probes configured loopback,
+  private or link-local IPv4 prefixes (at most 16 CIDRs, 64 ports, 1024
+  hosts, 64 dials at once, 16 unnamed services), skipping endpoints already
+  covered by an earlier service and reporting `lan_scan` statistics.
   `webservice.sync` (the Services page's sync) runs one cycle at once, after
   any cycle in progress, and advertises `cap_web_services=sync`;
 - checks the agent token's capability claims before any handler runs, with
@@ -352,9 +355,8 @@ self-update; the apps set it to `false`), `LABTETHER_OUTBOUND_ALLOW_LOOPBACK`
 `LABTETHER_DOCKER_*`, `LABTETHER_FILES_ROOT_MODE`,
 `LABTETHER_LOG_STREAM_ENABLED` (on macOS only; read on Linux),
 `LABTETHER_WEBRTC_*`,
-`LABTETHER_CAPTURE_FPS` and the `LABTETHER_SERVICES_DISCOVERY_*` switches
-other than the Docker source, the proxies, the local port scan and the
-interval.
+`LABTETHER_CAPTURE_FPS` and on macOS the `LABTETHER_SERVICES_DISCOVERY_*`
+switches (all read on Linux).
 The agent lists the ones that are set in one debug line at start.
 
 ## Not yet
@@ -381,10 +383,8 @@ This binary is not hardened and not a replacement for the Go agent:
   exec, container logs and the endpoint test are not advertised
   (`cap_docker=manage`), so the Hub refuses them; Docker is read only over
   a Unix socket (Go also reads an http(s) endpoint);
-- web services from containers, reverse proxies and the local port scan
-  only: no LAN scan. The probes and the proxy API requests read no
-  `HTTP_PROXY` variable, speak HTTP/1.1 only and open a connection per
-  request;
+- web service probes and proxy API requests read no `HTTP_PROXY` variable,
+  speak HTTP/1.1 only and open a connection per request;
 - no terminal, files or Remote View pages;
 - a stream line of 256 KiB or more: this agent skips it and goes on, as
   the Go agent does from its fix for that line; a Go agent without the fix

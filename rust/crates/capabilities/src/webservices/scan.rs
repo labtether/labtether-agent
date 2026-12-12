@@ -95,7 +95,7 @@ fn known_ports(services: &[DiscoveredWebService]) -> BTreeSet<u16> {
 }
 
 /// Go's `answersHTTP`: a GET at the port's URL, then at the other scheme.
-async fn answers_http(prober: &dyn Prober, host: &str, port: u16) -> bool {
+pub(crate) async fn answers_http(prober: &dyn Prober, host: &str, port: u16) -> bool {
     let base = build_service_url(host, i64::from(port));
     if request(prober, Method::Get, &base).await.is_some() {
         return true;
