@@ -7,6 +7,7 @@ use std::time::Duration;
 use http::StatusCode;
 use labtether_agent_config::Secret;
 use labtether_agent_config::urls::{self, UrlKind};
+use labtether_agent_security::Outbound;
 use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
 
@@ -162,6 +163,7 @@ pub async fn enroll(
     input: &EnrollRequestInput<'_>,
     device: &DeviceIdentity,
     tls: &Arc<ClientConfig>,
+    outbound: &Outbound,
 ) -> Result<Enrolled, EnrollError> {
     let url = urls::enroll_url(input.api_url, input.ws_url, input.allow_insecure)
         .map_err(|_| EnrollError::NoAddress)?;
@@ -183,7 +185,15 @@ pub async fn enroll(
         device_proof_version: input.proof.as_str(),
     };
     let body = serde_json::to_vec(&request).map_err(|_| EnrollError::BadAnswer("request"))?;
-    let answer = post::post_json(&url, body, tls, ENROLL_TIMEOUT, MAX_RESPONSE_BYTES).await?;
+    let answer = post::post_json(
+        &url,
+        body,
+        tls,
+        outbound,
+        ENROLL_TIMEOUT,
+        MAX_RESPONSE_BYTES,
+    )
+    .await?;
     if answer.status != StatusCode::OK {
         let limit = answer.body.len().min(MAX_REFUSAL_BYTES);
         return Err(EnrollError::Refused {

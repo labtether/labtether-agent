@@ -267,3 +267,41 @@ async fn hub_asset_id_header_is_adopted_and_saved() {
     assert_eq!(state["asset_id"], "nas01-canonical");
     running.stop().await;
 }
+
+// Fault: enrollment POST reaches a loopback Hub when
+// LABTETHER_OUTBOUND_ALLOW_LOOPBACK is not enabled, bypassing Go's outbound
+// policy (`securityruntime.DoOutboundRequest` in `enroll.go`).
+#[tokio::test]
+async fn enrollment_blocks_loopback_without_outbound_opt_in() {
+    let mut hub = Hub::start(None).await;
+    hub.behaviour().enroll.insert(
+        "enroll-tok-1".into(),
+        answer("should-not-be-issued", "nas01"),
+    );
+    let dir = TestDir::new("enroll-loopback-blocked");
+    let cfg = settings(
+        &dir,
+        &hub.ws_url(),
+        &[
+            ("LABTETHER_ENROLLMENT_TOKEN", "enroll-tok-1"),
+            ("LABTETHER_OUTBOUND_ALLOW_LOOPBACK", "false"),
+        ],
+    );
+    let running = start(cfg, fast_timing()).await.unwrap();
+    // Wait briefly and confirm the enrollment POST never reached the stand-in Hub.
+    let mut saw_enroll = false;
+    while let Some(event) = hub.next_event(Duration::from_millis(400)).await {
+        if matches!(event, Event::Enroll { .. }) {
+            saw_enroll = true;
+        }
+    }
+    assert!(
+        !saw_enroll,
+        "enrollment POST reached 127.0.0.1 without LABTETHER_OUTBOUND_ALLOW_LOOPBACK=true"
+    );
+    assert!(
+        dir.read("agent-token").is_none(),
+        "no token saved when outbound policy blocked enrollment"
+    );
+    running.stop().await;
+}

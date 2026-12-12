@@ -148,9 +148,6 @@ pub fn parent_pid(env: &Environment) -> ParentPid {
 /// (see `rust/README.md` for why each is safe to ignore for now).
 pub const IGNORED_APP_VARIABLES: &[&str] = &[
     "LABTETHER_AUTO_UPDATE",
-    // Read on Linux, where NPM's requests pass the outbound rules.
-    #[cfg(target_os = "macos")]
-    "LABTETHER_OUTBOUND_ALLOW_LOOPBACK",
     // Read on Linux, where the Docker page sends the inventory.
     #[cfg(target_os = "macos")]
     "LABTETHER_DOCKER_ENABLED",

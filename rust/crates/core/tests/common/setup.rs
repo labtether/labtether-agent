@@ -69,6 +69,9 @@ pub fn settings(dir: &TestDir, ws_url: &str, extra: &[(&str, &str)]) -> Settings
         ("LABTETHER_WS_URL".into(), ws_url.to_owned()),
         ("AGENT_ASSET_ID".into(), "nas01".into()),
         ("AGENT_HEARTBEAT_INTERVAL".into(), "5".into()),
+        // The stand-in Hub listens on 127.0.0.1; tests that check the
+        // outbound loopback block override this to "false" in `extra`.
+        ("LABTETHER_OUTBOUND_ALLOW_LOOPBACK".into(), "true".into()),
     ];
     if ws_url.starts_with("ws://") {
         pairs.push(("LABTETHER_ALLOW_INSECURE_TRANSPORT".into(), "true".into()));

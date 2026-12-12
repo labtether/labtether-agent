@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use labtether_agent_config::urls;
 use labtether_agent_config::{EnrollmentToken, Settings};
+use labtether_agent_security::Outbound;
 use labtether_protocol::canonical_enrollment_asset_id;
 use rustls::ClientConfig;
 
@@ -54,7 +55,8 @@ pub async fn enroll_at_start(
         group_id: &settings.group_id,
         proof: ProofVersion::V1,
     };
-    let enrolled = enroll::enroll(&input, device, tls_config).await?;
+    let outbound = Outbound::new(&settings.outbound);
+    let enrolled = enroll::enroll(&input, device, tls_config, &outbound).await?;
 
     let mut identity = configured.clone();
     identity.token = Some(enrolled.token.clone());
@@ -150,7 +152,8 @@ pub async fn re_enroll(agent: &Agent, staged: &EnrollmentToken) -> Result<String
         group_id: &current.group_id,
         proof: ProofVersion::V2,
     };
-    let enrolled = enroll::enroll(&input, &agent.device, &agent.tls()).await?;
+    let outbound = Outbound::new(&agent.settings.outbound);
+    let enrolled = enroll::enroll(&input, &agent.device, &agent.tls(), &outbound).await?;
     let mut next = current.clone();
     next.token = Some(enrolled.token.clone());
     next.asset_id = enrolled.asset_id.clone();

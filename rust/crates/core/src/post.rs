@@ -8,6 +8,7 @@ use http::{Request, StatusCode, Uri, header};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
 use hyper_util::rt::TokioIo;
+use labtether_agent_security::Outbound;
 use rustls::ClientConfig;
 
 use crate::net::{self, DialError, Endpoint};
@@ -34,15 +35,17 @@ pub struct Answer {
     pub body: Bytes,
 }
 
-/// POSTs `body` as JSON to `url`. The body read stops at `max_body` bytes.
+/// POSTs `body` as JSON to `url` through `outbound` rules. The body read
+/// stops at `max_body` bytes.
 pub async fn post_json(
     url: &str,
     body: Vec<u8>,
     tls: &Arc<ClientConfig>,
+    outbound: &Outbound,
     timeout: Duration,
     max_body: usize,
 ) -> Result<Answer, HttpError> {
-    match tokio::time::timeout(timeout, exchange(url, body, tls, max_body)).await {
+    match tokio::time::timeout(timeout, exchange(url, body, tls, outbound, max_body)).await {
         Ok(result) => result,
         Err(_) => Err(HttpError::Timeout(timeout)),
     }
@@ -52,6 +55,7 @@ async fn exchange(
     url: &str,
     body: Vec<u8>,
     tls: &Arc<ClientConfig>,
+    outbound: &Outbound,
     max_body: usize,
 ) -> Result<Answer, HttpError> {
     let uri: Uri = url.parse().map_err(|_| HttpError::Address)?;
@@ -65,7 +69,7 @@ async fn exchange(
         .path_and_query()
         .map_or("/", |pq| pq.as_str())
         .to_owned();
-    let stream = net::dial(&endpoint, tls).await?;
+    let stream = net::dial_outbound(url, &endpoint, tls, outbound).await?;
     let (mut sender, connection) =
         hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     let driver = tokio::spawn(async move {

@@ -498,6 +498,7 @@ dependencies = [
  "hyper-util",
  "labtether-agent-config",
  "labtether-agent-platform",
+ "labtether-agent-security",
  "labtether-protocol",
  "log",
  "rcgen",

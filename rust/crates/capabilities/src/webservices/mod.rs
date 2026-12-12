@@ -32,7 +32,7 @@ mod compat_probes;
 mod containers;
 mod cycle;
 mod fingerprint;
-mod gourl;
+pub(crate) use labtether_agent_config::gourl;
 mod health;
 mod labtether;
 mod lan_scan;
