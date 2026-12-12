@@ -8,7 +8,7 @@ use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use labtether_agent_config::{Environment, web_proxy};
+use labtether_agent_config::{Environment, HostFacts, load, web_proxy};
 use labtether_agent_core::RequestContext;
 use labtether_agent_security::CommandPolicy;
 use labtether_agent_security::outbound::Outbound;
@@ -328,12 +328,24 @@ fn compose_deploy_runs_through_policy_and_tls_material_cleans_up() {
     let env = Environment::from_pairs([
         ("PATH".to_owned(), bin.display().to_string()),
         (
+            "LABTETHER_TOKEN_FILE".to_owned(),
+            dir.path().join("agent-token").display().to_string(),
+        ),
+        (
+            "LABTETHER_AGENT_SETTINGS_FILE".to_owned(),
+            dir.path().join("agent-config.json").display().to_string(),
+        ),
+        (
             "LABTETHER_EXEC_ALLOWED_BINARIES".to_owned(),
             "docker".to_owned(),
         ),
     ]);
-    let settings = labtether_agent_config::command_security::load(&env);
-    let policy = CommandPolicy::new(&settings, &env);
+    let host = HostFacts {
+        hostname: "nas01".into(),
+        version: "0.1.0".into(),
+    };
+    let settings = load(&env, &host).unwrap().settings;
+    let policy = CommandPolicy::new(&settings.command_security, &env);
 
     let ep = EngineEndpoint::unix(dir.path().join("docker.sock"));
     let stacks_root = dir.path().join("stacks");

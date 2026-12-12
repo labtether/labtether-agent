@@ -110,7 +110,7 @@ fn run_log_stream(
     endpoint: EngineEndpoint,
     streams: Arc<Mutex<HashMap<String, Arc<ActiveStream>>>>,
     active: Arc<ActiveStream>,
-    mut cancel_rx: watch::Receiver<bool>,
+    cancel_rx: watch::Receiver<bool>,
     sink: Arc<dyn ReplySink>,
     req: DockerLogsStartData,
     tail: i64,
@@ -158,6 +158,7 @@ fn run_log_stream(
         return;
     };
 
+    let mut cancel_wait = cancel_rx.clone();
     let result: Result<(), String> = rt.block_on(async {
         let work = async {
             let tty = endpoint.container_log_tty(&req.container_id).await?;
@@ -171,7 +172,7 @@ fn run_log_stream(
         };
         tokio::select! {
             res = work => res,
-            _ = cancel_rx.wait_for(|v| *v) => Ok(()),
+            _ = cancel_wait.wait_for(|v| *v) => Ok(()),
         }
     });
 
