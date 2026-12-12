@@ -11,13 +11,9 @@ use std::collections::BTreeSet;
 use labtether_agent_capabilities::{Commands, all};
 use labtether_agent_config::{Environment, HostFacts, load};
 
-/// The Hub's rule, copied from `messageNeeds` in the Hub's
-/// `internal/agentcaps/agentcaps.go`: `(request, key, token)`. Only the
-/// rows of the data pages and the web services' sync: the Hub's other
-/// words (the heartbeat list's `terminal`, `files`, `desktop`, `webrtc`,
-/// `power`; `cap_wol`, `cap_ssh_keys`, `cap_docker`, `cap_commands`,
-/// `cap_settings`, `cap_updates`) have no handler here, so any of them in
-/// the heartbeat fails as unknown.
+/// The Hub's metadata rule, copied from `messageNeeds` in the Hub's
+/// `internal/agentcaps/agentcaps.go`: `(request, key, token)`. Only rows for
+/// pages built into this agent are listed so any unexpected word fails.
 const HUB_WORDS: &[(&str, &str, &str)] = &[
     ("disk.list", "cap_disks", "list"),
     ("process.list", "cap_processes", "list"),
@@ -32,7 +28,11 @@ const HUB_WORDS: &[(&str, &str, &str)] = &[
     ("users.list", "cap_users", "list"),
     ("journal.query", "cap_logs", "query"),
     ("webservice.sync", "cap_web_services", "sync"),
+    ("wol.send", "cap_wol", "send"),
 ];
+
+/// The Hub's heartbeat `capabilities` list rules: `(request, capability)`.
+const HUB_CAPABILITIES: &[(&str, &str)] = &[("power.action", "power")];
 
 /// Advertised tokens that make the Hub send nothing: it reads the logs it
 /// stores (`stored`) and takes the `log.batch` messages the agent sends on
@@ -44,6 +44,7 @@ const BACKENDS: &[(&str, &[&str])] = &[
     ("log_backend", &["journalctl", "none"]),
     ("network_backend", &["ifconfig"]),
     ("network_action_backend", &["none"]),
+    ("power_actions", &["reboot,shutdown"]),
     ("service_backend", &["systemd", "none"]),
     (
         "package_backend",
@@ -152,18 +153,37 @@ fn every_handler_has_its_word_and_every_word_a_handler() {
 fn check_host(search_path: &str) {
     let features = features(search_path);
     let handled: BTreeSet<&str> = features.message_types().into_iter().collect();
-    let metadata = features.advertised().metadata.clone();
+    let advertised = features.advertised();
+    let metadata = advertised.metadata;
+    let capabilities = advertised.capabilities;
     let mode = metadata.get("agent_capability_mode").map(String::as_str);
     assert_eq!(mode, Some("explicit"), "{search_path}");
     for request in &handled {
-        let (_, key, token) = HUB_WORDS
+        if let Some((_, key, token)) = HUB_WORDS.iter().find(|(r, _, _)| r == request) {
+            let value = metadata.get(*key).map_or("", String::as_str);
+            assert!(
+                value.split(',').any(|t| t == *token),
+                "{request} is handled but {key}={value:?} does not say {token}"
+            );
+        } else if let Some((_, cap)) = HUB_CAPABILITIES.iter().find(|(r, _)| r == request) {
+            assert!(
+                capabilities.iter().any(|c| c == cap),
+                "{request} is handled but capabilities={capabilities:?} does not say {cap}"
+            );
+        } else {
+            panic!("{request} is handled but the Hub has no word for it");
+        }
+    }
+    for cap in &capabilities {
+        let (request, _) = HUB_CAPABILITIES
             .iter()
-            .find(|(r, _, _)| r == request)
-            .unwrap_or_else(|| panic!("{request} is handled but the Hub has no word for it"));
-        let value = metadata.get(*key).map_or("", String::as_str);
+            .find(|(_, c)| *c == cap.as_str())
+            .unwrap_or_else(|| {
+                panic!("capabilities={capabilities:?}: {cap:?} is not a Hub capability")
+            });
         assert!(
-            value.split(',').any(|t| t == *token),
-            "{request} is handled but {key}={value:?} does not say {token}"
+            handled.contains(request),
+            "capability {cap} is advertised but {request} has no handler"
         );
     }
     for (key, value) in &metadata {
@@ -192,29 +212,23 @@ fn check_host(search_path: &str) {
     }
 }
 
-/// The advertisement's keys and values, sorted by key.
-#[cfg(target_os = "linux")]
-fn words(search_path: &str) -> Vec<(String, String)> {
-    features(search_path)
-        .advertised()
-        .metadata
-        .clone()
-        .into_iter()
-        .collect()
-}
-
 /// Checks a Linux host's whole advertisement and its handlers: what every
 /// Linux host sends and handles, plus `words_too` and `handled_too`.
 #[cfg(target_os = "linux")]
 fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&str]) {
+    let has_power = std::fs::metadata("/usr/bin/systemctl").is_ok_and(|m| !m.is_dir());
+    let built = features(&tools.path());
+    let advertised = built.advertised();
+    let got_words: Vec<(String, String)> = advertised.metadata.into_iter().collect();
     let mut want: Vec<(String, String)> = [
         ("agent_capability_mode", "explicit"),
         ("cap_disks", "list"),
         ("cap_network", "list"),
-        ("cap_processes", "list"),
+        ("cap_processes", "list,kill"),
         ("cap_schedules", "list"),
         ("cap_users", "list"),
         ("cap_web_services", "sync"),
+        ("cap_wol", "send"),
         ("network_action_backend", "none"),
         ("network_backend", "ifconfig"),
     ]
@@ -222,29 +236,44 @@ fn assert_linux_host(tools: &Tools, words_too: &[(&str, &str)], handled_too: &[&
     .chain(words_too)
     .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
     .collect();
+    if has_power {
+        want.push(("power_actions".to_owned(), "reboot,shutdown".to_owned()));
+    }
     want.sort();
-    assert_eq!(words(&tools.path()), want, "{}", tools.path());
-    let mut handled = features(&tools.path()).message_types();
+    assert_eq!(got_words, want, "{}", tools.path());
+
+    let want_caps: Vec<String> = if has_power {
+        vec!["power".to_owned()]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(advertised.capabilities, want_caps, "{}", tools.path());
+
+    let mut handled = built.message_types();
     handled.sort_unstable();
     let mut want_handled = vec![
         "cron.list",
         "disk.list",
         "network.list",
+        "process.kill",
         "process.list",
         "users.list",
         "webservice.sync",
+        "wol.send",
     ];
+    if has_power {
+        want_handled.push("power.action");
+    }
     want_handled.extend(handled_too);
     want_handled.sort_unstable();
     assert_eq!(handled, want_handled, "{}", tools.path());
 }
 
 // Faults: the Linux agent leaves out a page it answers or names one it
-// does not (`action` for services, packages or network; `kill`; a page
-// whose tool is missing; the web services' sync, which the Hub then
-// refuses with 422), sends `cap_services=""` or `cap_packages=""`
-// (Go's form, which the console reads as supported), sends an edition (the
-// console would say "Monitoring only"), or names another backend than Go's.
+// does not (`action` for network, or services/packages whose tool is
+// missing; a `rpm`-only host advertising `package.action`), sends
+// `cap_services=""` or `cap_packages=""`, sends an edition (the console
+// would say "Monitoring only"), or names another backend than Go's.
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_sends_the_words_of_the_pages_it_answers() {
@@ -256,13 +285,19 @@ fn linux_sends_the_words_of_the_pages_it_answers() {
         &full,
         &[
             ("cap_logs", "stored,query,stream"),
-            ("cap_packages", "list"),
-            ("cap_services", "list"),
+            ("cap_packages", "list,action"),
+            ("cap_services", "list,action"),
             ("log_backend", "journalctl"),
             ("package_backend", "apt-get"),
             ("service_backend", "systemd"),
         ],
-        &["journal.query", "package.list", "service.list"],
+        &[
+            "journal.query",
+            "package.action",
+            "package.list",
+            "service.action",
+            "service.list",
+        ],
     );
     let rpm_only = Tools::new("words-rpm", &["rpm"]);
     assert_linux_host(

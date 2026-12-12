@@ -12,13 +12,13 @@
 use std::collections::{HashMap, HashSet};
 
 use labtether_protocol::{
-    MSG_ENROLLMENT_APPROVED, MSG_ENROLLMENT_CHALLENGE, MSG_ENROLLMENT_REJECTED, Message,
-    is_known_message_type,
+    MSG_ENROLLMENT_APPROVED, MSG_ENROLLMENT_CHALLENGE, MSG_ENROLLMENT_REJECTED, MSG_POWER_ACTION,
+    Message, is_known_message_type,
 };
 
 use crate::agent::Agent;
 use crate::authorize;
-use crate::features::Work;
+use crate::features::{ContextWork, RequestContext};
 use crate::outbox::Outbox;
 
 /// What the session does after a handler.
@@ -42,7 +42,7 @@ pub type Handler = fn(&Message, &Context<'_>) -> Flow;
 /// Handlers by message type.
 pub struct Registry {
     handlers: HashMap<&'static str, Handler>,
-    work: HashMap<&'static str, Work>,
+    work: HashMap<&'static str, ContextWork>,
     logged: HashSet<String>,
 }
 
@@ -59,7 +59,7 @@ impl Registry {
         self.handlers.insert(message_type, handler);
     }
 
-    pub fn register_work(&mut self, message_type: &'static str, work: Work) {
+    pub fn register_work(&mut self, message_type: &'static str, work: ContextWork) {
         self.work.insert(message_type, work);
     }
 
@@ -73,9 +73,17 @@ impl Registry {
         }
         let required = authorize::required_for(kind);
         if !required.is_empty() {
-            let token = context.agent.identity.snapshot().token;
-            if !authorize::allows(token.as_ref().map(|t| t.expose()), required) {
+            let snapshot = context.agent.identity.snapshot();
+            if !authorize::allows(snapshot.token.as_ref().map(|t| t.expose()), required) {
                 log::warn!("rejected {kind}: token lacks required capability");
+                if kind == MSG_POWER_ACTION
+                    && self.work.contains_key(kind)
+                    && let Some(rejection) =
+                        authorize::power_capability_denied(message, &snapshot.asset_id)
+                    && let Err(error) = context.outbox.send(&rejection)
+                {
+                    log::warn!("failed to send power.result rejection: {error}");
+                }
                 return Flow::Continue;
             }
         }
@@ -110,15 +118,18 @@ impl Default for Registry {
 /// Runs `work` on a worker and queues its reply on this connection. A
 /// handler whose connection closed before a worker picked it up does not
 /// run (Go checks the sender's context the same way).
-fn start_work(kind: &str, work: &Work, message: &Message, context: &Context<'_>) -> Flow {
+fn start_work(kind: &str, work: &ContextWork, message: &Message, context: &Context<'_>) -> Flow {
     let work = work.clone();
     let message = message.clone();
     let outbox = context.outbox.clone();
+    let request_ctx = RequestContext {
+        asset_id: context.agent.asset_id(),
+    };
     let started = context.agent.workers.try_spawn(kind, move || {
         if outbox.is_closed() {
             return;
         }
-        if let Some(reply) = work(&message)
+        if let Some(reply) = work(&message, &request_ctx)
             && let Err(error) = outbox.send(&reply)
         {
             log::warn!(

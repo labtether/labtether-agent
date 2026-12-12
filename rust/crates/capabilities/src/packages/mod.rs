@@ -1,22 +1,26 @@
-//! The Packages page's lists: `package.list`, ported from Go's
-//! `HandlePackageList` (`internal/agentcore/backends/package_handler.go`).
-//! The request's `inventory` picks the installed list (empty or
-//! `installed`) or the upgradable list (`upgradable`, echoed in the reply
-//! so the Hub can tell this agent reads the field). Unlike the other pages,
-//! Go answers a request it cannot use: one that does not decode, a missing
-//! or too long request ID, an envelope ID that differs from it, or an
-//! unknown inventory each get an error reply.
+//! The Packages page: `package.list` and `package.action`, ported from Go's
+//! `HandlePackageList` and `HandlePackageAction`
+//! (`internal/agentcore/backends/package_handler.go`).
 //!
-//! Advertised as Go's Linux agent does, without the action part:
-//! `cap_packages=list` and `package_backend=<tool>` for the first package
-//! manager in the agent's `PATH` (else `dpkg-query` or `rpm`); Go says
-//! `list,action` for a manager. With no tool the list is not registered,
-//! no `cap_packages` is sent (Go sends `""` and still answers) and
-//! `package_backend=none`. `package.action` is not in this agent.
+//! `package.list` returns the installed list (`installed` or empty) or the
+//! upgradable list (`upgradable`, echoed in the reply). `package.action`
+//! validates package names (`policy.rs`), maps `update` to `upgrade`, runs
+//! the detected manager (`apt-get`, `dnf`, `yum`, `zypper`, `pacman`, `apk`)
+//! through the command rules with a shared 10-minute deadline and 64 KiB
+//! output cap, and checks reboot-required markers.
+//!
+//! Advertised as Go's Linux agent does: with a package manager on `PATH`,
+//! `cap_packages=list,action` and `package_backend=<manager>`; with only a
+//! query tool (`dpkg-query` or `rpm`), `cap_packages=list` and
+//! `package_backend=<tool>`; with neither, `package_backend=none`.
 
+mod actions;
 mod lists;
+mod policy;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_actions;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,7 +29,8 @@ use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
 use labtether_agent_security::CommandPolicy;
 use labtether_protocol::{
-    MSG_PACKAGE_LIST, MSG_PACKAGE_LISTED, Message, PackageInfo, PackageInventory, PackageListedData,
+    MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST, MSG_PACKAGE_LISTED, Message, PackageInfo,
+    PackageInventory, PackageListedData,
 };
 use serde_json::Value;
 
@@ -33,7 +38,7 @@ use crate::Commands;
 
 use labtether_agent_platform::tool_output::packages::Package;
 use labtether_agent_platform::tool_output::upgradable::Upgrade;
-use lists::{detect_backend, list_installed, list_upgradable};
+use lists::{detect_backend, detect_manager, list_installed, list_upgradable};
 
 /// Go's `MaxPackageInventoryPayloadBytes`: a larger reply is replaced by
 /// an error.
@@ -46,9 +51,15 @@ pub fn register(features: &mut Features, _settings: &Settings, commands: &Comman
         features.advertise("package_backend", "none");
         return;
     };
+    let list_policy = Arc::clone(&policy);
     features.on_message(MSG_PACKAGE_LIST, move |message| {
-        Some(handle(message, &policy, lists::UPGRADABLE_TIMEOUT))
+        Some(handle(message, &list_policy, lists::UPGRADABLE_TIMEOUT))
     });
+    if detect_manager(policy.search_path()).is_some() {
+        features.on_message(MSG_PACKAGE_ACTION, move |message| {
+            Some(actions::handle(message, &policy, actions::ACTION_TIMEOUT))
+        });
+    }
     features.advertise("package_backend", backend);
 }
 

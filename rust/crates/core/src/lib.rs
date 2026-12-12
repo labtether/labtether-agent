@@ -43,7 +43,7 @@ pub mod tls;
 pub mod workers;
 
 pub use agent::{Agent, StartError};
-pub use features::{Advertised, Connectors, Features, Work};
+pub use features::{Advertised, Connectors, ContextWork, Features, RequestContext, Work};
 pub use producers::{HubSender, OnStop, Producer, Stop};
 pub use timing::Timing;
 

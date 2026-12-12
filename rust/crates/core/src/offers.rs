@@ -2,21 +2,19 @@
 //! sends `agent_capability_mode=explicit`, so the Hub sends it only the
 //! requests it advertises and answers every other one itself with 422
 //! `agent_unsupported` (Hub `internal/agentcaps/agentcaps.go`,
-//! `messageNeeds`). The word for a request comes from [`request_word`] when
-//! its handler is registered ([`crate::Features::on_message`]): a page that
-//! is registered advertises its word, and nothing else can.
+//! `messageNeeds`). The word for a request comes from [`request_offer`]
+//! when its handler is registered ([`crate::Features::on_message`]): a
+//! page that is registered advertises its word, and nothing else can.
 //!
-//! The Hub's other words are not here: the heartbeat's `capabilities` list
-//! (`terminal`, `files`, `desktop`, `webrtc`, `power`) and `cap_wol`,
+//! The Hub's other words (`terminal`, `files`, `desktop`, `webrtc`,
 //! `cap_ssh_keys`, `cap_docker`, `cap_commands`, `cap_settings` and
-//! `cap_updates`. This agent answers none of those requests, so a handler
-//! for one cannot be registered until its row is added from the Hub's
-//! table, and the `capabilities` list stays empty.
+//! `cap_updates`) are added here only when their handlers arrive; until
+//! then a handler for one cannot be registered.
 
 use labtether_protocol::{
     MSG_CRON_LIST, MSG_DISK_LIST, MSG_JOURNAL_QUERY, MSG_NETWORK_ACTION, MSG_NETWORK_LIST,
-    MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST, MSG_PROCESS_KILL, MSG_PROCESS_LIST, MSG_SERVICE_ACTION,
-    MSG_SERVICE_LIST, MSG_USERS_LIST, MSG_WEBSERVICE_SYNC,
+    MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST, MSG_POWER_ACTION, MSG_PROCESS_KILL, MSG_PROCESS_LIST,
+    MSG_SERVICE_ACTION, MSG_SERVICE_LIST, MSG_USERS_LIST, MSG_WEBSERVICE_SYNC, MSG_WOL_SEND,
 };
 
 /// The key that tells the Hub the advertisement is complete, and its only
@@ -30,22 +28,42 @@ pub const MODE_EXPLICIT: &str = "explicit";
 pub const EDITION_KEY: &str = "agent_edition";
 pub const EDITION_MONITORING: &str = "monitoring";
 
-/// `(request, metadata key, token)`: the token in the key's comma list the
-/// Hub needs before it sends the request.
-const REQUEST_WORDS: &[(&str, &str, &str)] = &[
-    (MSG_DISK_LIST, "cap_disks", "list"),
-    (MSG_PROCESS_LIST, "cap_processes", "list"),
-    (MSG_PROCESS_KILL, "cap_processes", "kill"),
-    (MSG_SERVICE_LIST, "cap_services", "list"),
-    (MSG_SERVICE_ACTION, "cap_services", "action"),
-    (MSG_NETWORK_LIST, "cap_network", "list"),
-    (MSG_NETWORK_ACTION, "cap_network", "action"),
-    (MSG_PACKAGE_LIST, "cap_packages", "list"),
-    (MSG_PACKAGE_ACTION, "cap_packages", "action"),
-    (MSG_CRON_LIST, "cap_schedules", "list"),
-    (MSG_USERS_LIST, "cap_users", "list"),
-    (MSG_JOURNAL_QUERY, "cap_logs", "query"),
-    (MSG_WEBSERVICE_SYNC, "cap_web_services", "sync"),
+/// How the Hub expects a request type to be advertised in the heartbeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offer {
+    /// A token inside a comma-joined `cap_*` metadata key.
+    Metadata(&'static str, &'static str),
+    /// A token inside the heartbeat's `capabilities` list.
+    Capability(&'static str),
+}
+
+/// `(request, offer)`: what the Hub needs in the heartbeat before it sends
+/// `request`, copied from Hub `internal/agentcaps/agentcaps.go`.
+const REQUEST_OFFERS: &[(&str, Offer)] = &[
+    (MSG_DISK_LIST, Offer::Metadata("cap_disks", "list")),
+    (MSG_PROCESS_LIST, Offer::Metadata("cap_processes", "list")),
+    (MSG_PROCESS_KILL, Offer::Metadata("cap_processes", "kill")),
+    (MSG_SERVICE_LIST, Offer::Metadata("cap_services", "list")),
+    (
+        MSG_SERVICE_ACTION,
+        Offer::Metadata("cap_services", "action"),
+    ),
+    (MSG_NETWORK_LIST, Offer::Metadata("cap_network", "list")),
+    (MSG_NETWORK_ACTION, Offer::Metadata("cap_network", "action")),
+    (MSG_PACKAGE_LIST, Offer::Metadata("cap_packages", "list")),
+    (
+        MSG_PACKAGE_ACTION,
+        Offer::Metadata("cap_packages", "action"),
+    ),
+    (MSG_CRON_LIST, Offer::Metadata("cap_schedules", "list")),
+    (MSG_USERS_LIST, Offer::Metadata("cap_users", "list")),
+    (MSG_JOURNAL_QUERY, Offer::Metadata("cap_logs", "query")),
+    (
+        MSG_WEBSERVICE_SYNC,
+        Offer::Metadata("cap_web_services", "sync"),
+    ),
+    (MSG_WOL_SEND, Offer::Metadata("cap_wol", "send")),
+    (MSG_POWER_ACTION, Offer::Capability("power")),
 ];
 
 /// Tokens that make the Hub send nothing, so no handler stands behind
@@ -53,13 +71,13 @@ const REQUEST_WORDS: &[(&str, &str, &str)] = &[
 /// takes the `log.batch` messages the agent sends on its own).
 const NO_REQUEST_TOKENS: &[(&str, &str)] = &[("cap_logs", "stored"), ("cap_logs", "stream")];
 
-/// The `(key, token)` the Hub needs before it sends `request`, if the
+/// What the Hub needs in the heartbeat before it sends `request`, if the
 /// Hub's rule has a row for it.
-pub fn request_word(request: &str) -> Option<(&'static str, &'static str)> {
-    REQUEST_WORDS
+pub fn request_offer(request: &str) -> Option<Offer> {
+    REQUEST_OFFERS
         .iter()
-        .find(|(kind, _, _)| *kind == request)
-        .map(|(_, key, token)| (*key, *token))
+        .find(|(kind, _)| *kind == request)
+        .map(|(_, offer)| *offer)
 }
 
 /// Whether `token` in `key` is one the Hub sends no request for.

@@ -46,6 +46,8 @@ mod network;
 #[cfg(target_os = "linux")]
 mod packages;
 #[cfg(target_os = "linux")]
+mod power;
+#[cfg(target_os = "linux")]
 mod processes;
 #[cfg(target_os = "linux")]
 mod services;
@@ -55,6 +57,8 @@ mod tailscale;
 mod users;
 #[cfg(target_os = "linux")]
 mod webservices;
+#[cfg(target_os = "linux")]
+mod wol;
 
 use labtether_agent_config::Settings;
 use labtether_agent_core::Features;
@@ -71,6 +75,8 @@ pub const PAGES: &[fn(&mut Features, &Settings)] = &[
     containers,
     #[cfg(target_os = "linux")]
     connectors::register,
+    #[cfg(target_os = "linux")]
+    wol::register,
 ];
 
 /// The Docker page, then the web service page, which lists containers
@@ -88,6 +94,7 @@ pub const COMMAND_PAGES: &[fn(&mut Features, &Settings, &Commands)] = &[
     cron::register,
     logs::register,
     packages::register,
+    power::register,
     services::register,
     tailscale::register,
     users::register,

@@ -10,7 +10,10 @@ use std::time::Duration;
 use common::setup::{TestDir, fast_timing, settings, start_with, write};
 use common::{Event, Hub};
 use labtether_agent_core::Features;
-use labtether_protocol::{DiskListData, DiskListedData, MSG_DISK_LIST, MSG_DISK_LISTED};
+use labtether_protocol::{
+    DiskListData, DiskListedData, MSG_DISK_LIST, MSG_DISK_LISTED, MSG_POWER_ACTION,
+    MSG_POWER_RESULT, Message, PowerAction, PowerResultData, PowerResultStatus,
+};
 use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -259,5 +262,56 @@ async fn the_token_check_runs_before_feature_handlers() {
     hub.send_to_agents(&disk_list("allowed"));
     let reply = reply_within(&mut hub, "disk.listed", WAIT).await.unwrap();
     assert_eq!(reply["id"], "allowed");
+    running.stop().await;
+}
+
+// Faults: registering `power.action` does not add `"power"` to the heartbeat's
+// `capabilities` list, `RequestContext.asset_id` does not reach the handler, or
+// a token lacking the power capability drops `power.action` silently instead of
+// sending Go's `power.result` refusal with `capability_denied`.
+#[tokio::test]
+async fn power_action_advertises_capability_checks_token_and_passes_asset_id() {
+    let power_features = || {
+        let mut features = Features::new();
+        features.on_message_with_context(MSG_POWER_ACTION, |msg, ctx| {
+            let reply = PowerResultData {
+                request_id: msg.id.clone(),
+                asset_id: ctx.asset_id.clone(),
+                action: PowerAction::REBOOT,
+                status: PowerResultStatus::ACCEPTED,
+                ..PowerResultData::default()
+            };
+            Message::with_data(MSG_POWER_RESULT, &msg.id, &reply).ok()
+        });
+        features
+    };
+    let req = json!({
+        "type": "power.action",
+        "id": "pwr-1",
+        "data": {"request_id": "pwr-1", "asset_id": "nas01", "action": "reboot"}
+    });
+
+    let mut hub = Hub::start(None).await;
+    let denied_token = jwt(&json!({"capabilities": ["agent.inspect"]}));
+    let (running, _dir) = agent_with(&hub, "pwr-deny", &denied_token, 20, power_features()).await;
+    let hb = hub.wait_message("heartbeat", WAIT).await;
+    assert_eq!(hb["data"]["capabilities"], json!(["power"]));
+    hub.send_to_agents(&req);
+    let reply = reply_within(&mut hub, "power.result", WAIT).await.unwrap();
+    assert_eq!(reply["id"], "pwr-1");
+    assert_eq!(reply["data"]["status"], "rejected");
+    assert_eq!(reply["data"]["code"], "capability_denied");
+    assert_eq!(reply["data"]["asset_id"], "nas01");
+    assert_eq!(reply["data"]["action"], "reboot");
+    running.stop().await;
+
+    let mut hub = Hub::start(None).await;
+    let allowed_token = jwt(&json!({"capabilities": ["agent.power"]}));
+    let (running, _dir) = agent_with(&hub, "pwr-ok", &allowed_token, 20, power_features()).await;
+    hub.wait_connected(WAIT).await;
+    hub.send_to_agents(&req);
+    let reply = reply_within(&mut hub, "power.result", WAIT).await.unwrap();
+    assert_eq!(reply["data"]["status"], "accepted");
+    assert_eq!(reply["data"]["asset_id"], "nas01");
     running.stop().await;
 }
