@@ -20,6 +20,7 @@ fn ctx(token: Option<&str>) -> RequestContext {
     RequestContext {
         asset_id: "nas01".into(),
         token: token.and_then(Secret::new),
+        ..RequestContext::default()
     }
 }
 
