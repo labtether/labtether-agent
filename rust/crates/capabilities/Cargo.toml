@@ -33,7 +33,7 @@ hyper-util.workspace = true
 rustls.workspace = true
 serde.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls.workspace = true
 
 # Test-only: certificates for the stand-in HTTPS services.

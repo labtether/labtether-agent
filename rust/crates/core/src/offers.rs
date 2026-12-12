@@ -11,8 +11,11 @@
 //! arrive; until then a handler for one cannot be registered.
 
 use labtether_protocol::{
-    MSG_COMMAND_REQUEST, MSG_CRON_LIST, MSG_DISK_LIST, MSG_FILE_COPY, MSG_FILE_DELETE,
-    MSG_FILE_LIST, MSG_FILE_MKDIR, MSG_FILE_READ, MSG_FILE_RENAME, MSG_FILE_SEARCH, MSG_FILE_WRITE,
+    MSG_COMMAND_REQUEST, MSG_CRON_LIST, MSG_DISK_LIST, MSG_DOCKER_ACTION,
+    MSG_DOCKER_COMPOSE_ACTION, MSG_DOCKER_COMPOSE_ACTION_V2, MSG_DOCKER_ENDPOINT_TEST,
+    MSG_DOCKER_EXEC_CLOSE, MSG_DOCKER_EXEC_INPUT, MSG_DOCKER_EXEC_RESIZE, MSG_DOCKER_EXEC_START,
+    MSG_DOCKER_LOGS_START, MSG_DOCKER_LOGS_STOP, MSG_FILE_COPY, MSG_FILE_DELETE, MSG_FILE_LIST,
+    MSG_FILE_MKDIR, MSG_FILE_READ, MSG_FILE_RENAME, MSG_FILE_SEARCH, MSG_FILE_WRITE,
     MSG_JOURNAL_QUERY, MSG_NETWORK_ACTION, MSG_NETWORK_LIST, MSG_PACKAGE_ACTION, MSG_PACKAGE_LIST,
     MSG_POWER_ACTION, MSG_PROCESS_KILL, MSG_PROCESS_LIST, MSG_SERVICE_ACTION, MSG_SERVICE_LIST,
     MSG_SSH_KEY_INSTALL, MSG_SSH_KEY_REMOVE, MSG_USERS_LIST, MSG_WEBSERVICE_SYNC, MSG_WOL_SEND,
@@ -82,6 +85,43 @@ const REQUEST_OFFERS: &[(&str, Offer)] = &[
     (MSG_FILE_RENAME, Offer::Capability("files")),
     (MSG_FILE_COPY, Offer::Capability("files")),
     (MSG_FILE_SEARCH, Offer::Capability("files")),
+    (MSG_DOCKER_ACTION, Offer::Metadata("cap_docker", "manage")),
+    (
+        MSG_DOCKER_COMPOSE_ACTION,
+        Offer::Metadata("cap_docker", "manage"),
+    ),
+    (
+        MSG_DOCKER_COMPOSE_ACTION_V2,
+        Offer::Metadata("cap_docker", "manage"),
+    ),
+    (
+        MSG_DOCKER_ENDPOINT_TEST,
+        Offer::Metadata("cap_docker", "manage"),
+    ),
+    (
+        MSG_DOCKER_LOGS_START,
+        Offer::Metadata("cap_docker", "manage"),
+    ),
+    (
+        MSG_DOCKER_LOGS_STOP,
+        Offer::Metadata("cap_docker", "manage"),
+    ),
+    (
+        MSG_DOCKER_EXEC_START,
+        Offer::Metadata("cap_docker", "manage"),
+    ),
+    (
+        MSG_DOCKER_EXEC_INPUT,
+        Offer::Metadata("cap_docker", "manage"),
+    ),
+    (
+        MSG_DOCKER_EXEC_RESIZE,
+        Offer::Metadata("cap_docker", "manage"),
+    ),
+    (
+        MSG_DOCKER_EXEC_CLOSE,
+        Offer::Metadata("cap_docker", "manage"),
+    ),
 ];
 
 /// Tokens that make the Hub send nothing, so no handler stands behind

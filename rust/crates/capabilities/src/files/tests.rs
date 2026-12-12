@@ -54,10 +54,10 @@ impl Drop for TestDir {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct MemorySink {
-    messages: Mutex<Vec<Message>>,
-    closed: AtomicBool,
+    messages: std::sync::Arc<Mutex<Vec<Message>>>,
+    closed: std::sync::Arc<AtomicBool>,
 }
 
 impl MemorySink {
@@ -77,6 +77,10 @@ impl ReplySink for MemorySink {
 
     fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    fn to_arc(&self) -> std::sync::Arc<dyn ReplySink> {
+        std::sync::Arc::new(self.clone())
     }
 }
 

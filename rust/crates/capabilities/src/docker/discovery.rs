@@ -67,6 +67,7 @@ struct Published {
 pub(crate) struct Inventory {
     published: Mutex<Published>,
     memory: Mutex<ComposeMemory>,
+    compose_contract: Option<(i64, String)>,
 }
 
 fn send(sender: &dyn HubSender, kind: &str, payload: &impl Serialize) -> Result<(), RoundError> {
@@ -78,11 +79,27 @@ fn send(sender: &dyn HubSender, kind: &str, payload: &impl Serialize) -> Result<
 }
 
 impl Inventory {
+    #[cfg(test)]
     pub fn new(memory: ComposeMemory) -> Self {
+        Self::with_compose_contract(memory, None)
+    }
+
+    pub fn with_compose_contract(
+        memory: ComposeMemory,
+        compose_contract: Option<(i64, String)>,
+    ) -> Self {
         Self {
             published: Mutex::new(Published::default()),
             memory: Mutex::new(memory),
+            compose_contract,
         }
+    }
+
+    pub fn lookup_compose(&self, name: &str) -> Option<compose::Selection> {
+        self.memory
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .lookup(name)
     }
 
     fn published(&self) -> std::sync::MutexGuard<'_, Published> {
@@ -150,8 +167,12 @@ impl Inventory {
             containers,
             ..Snapshot::default()
         };
+        let (compose_action_version, compose_endpoint_id) =
+            self.compose_contract.clone().unwrap_or((0, String::new()));
         let mut data = DockerDiscoveryData {
             host_id: host_id.to_owned(),
+            compose_endpoint_id,
+            compose_action_version,
             engine,
             containers: inventory::container_list(&snapshot.containers),
             compose_stacks: snapshot.compose.clone(),
@@ -247,8 +268,12 @@ impl Inventory {
         if inventory::full_instead_of_delta(changes, previous.len(), compose_changed) {
             return self.refresh_full(api, sender, false);
         }
+        let (compose_action_version, compose_endpoint_id) =
+            self.compose_contract.clone().unwrap_or((0, String::new()));
         let delta = DockerDiscoveryDeltaData {
             host_id,
+            compose_endpoint_id,
+            compose_action_version,
             upsert_containers: upserts,
             remove_container_ids: removals,
             replace_compose_stacks: compose_changed,

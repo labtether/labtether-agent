@@ -92,6 +92,11 @@ impl ComposeMemory {
         memory
     }
 
+    /// Returns the remembered selection for `name`, if any.
+    pub fn lookup(&self, name: &str) -> Option<Selection> {
+        self.projects.get(name).cloned()
+    }
+
     /// Go's `merge`: remembers each live project whose labels name its
     /// files, and adds each remembered project with no containers now as
     /// stopped, while its files exist. An incomplete inventory adds none:

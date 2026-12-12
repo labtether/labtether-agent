@@ -105,34 +105,37 @@ On Linux, the `labtether-agent-rs` binary:
     more skipped, and a failed `journalctl` started again after 1 s,
     doubling to 32 s, as Go's `LogManager`.
     `LABTETHER_LOG_STREAM_ENABLED=false` turns it off;
-- sends a Linux host's Docker inventory without being asked, as Go's
-  Docker collector does (`crates/capabilities/src/docker/`), reading the
-  engine over its Unix socket (`LABTETHER_DOCKER_SOCKET` or
+- sends a Linux host's Docker inventory and handles Docker management when
+  the configured engine endpoint (`LABTETHER_DOCKER_SOCKET` or
   `docker_endpoint` in `agent-config.json`, else `/var/run/docker.sock`;
-  `DOCKER_HOST` is not read, as in Go) with hyper's HTTP/1 client, at
-  unversioned paths, 5 s to connect, 30 s a request, 10 MiB a reply:
-  - `docker.discovery` (the whole inventory) at start, on the first round
-    of each new connection, every full-reconcile period (ten discovery
-    intervals, 5 to 30 min), and after a network, volume or image event
-    when the inventory changed; `docker.discovery.delta` (containers and
-    Compose stacks only) when containers changed, checked every discovery
-    interval (30 s) and soon after a container event (350 ms after a
-    start, stop, die, destroy, create or rename, else 1.2 s; each new event
-    restarts the wait), and a full inventory instead when 200 or more, or
-    most, containers changed; at most 500 containers, Compose stacks from
-    their labels, and a stopped project kept from `compose-projects.json`
-    in the state folder while its files exist;
+  `DOCKER_HOST` is not read, as in Go) answers at start
+  (`crates/capabilities/src/docker/`). Supports both Unix sockets and
+  outbound-policy-validated HTTP(S)/TLS endpoints with hyper's HTTP/1 client,
+  at unversioned paths, 5 s to connect, 30 s a request, 10 MiB a reply:
+  - `docker.discovery` (with `compose_action_version=2` and
+    `compose_endpoint_id`) at start, on the first round of each new
+    connection, every full-reconcile period (ten discovery intervals, 5 to 30
+    min), and after a network, volume or image event when the inventory
+    changed; `docker.discovery.delta` (containers and Compose stacks only)
+    when containers changed; at most 500 containers, Compose stacks from
+    their labels, and stopped projects kept from `compose-projects.json`;
   - `docker.stats` for the running containers, each sampled on its own
-    interval (halved while busy, grown while quiet, doubled after a failed
-    read), at most 24 per tick, every half discovery interval (5 to 20 s);
+    interval, at most 24 per tick, every half discovery interval (5 to 20 s);
   - `docker.events` as the engine sends them, the stream reopened after
     1 s, doubling to 30 s;
-  - the endpoint in each heartbeat's `connectors`, which the Hub reads to
-    set up its Docker collector for the host.
-  `LABTETHER_DOCKER_ENABLED=false` turns it off, `true` lists the endpoint
-  even when it does not answer; the collector starts only when the
-  endpoint answered at start. The discovery leaves out Go's Compose action
-  version, as this agent answers no Docker request;
+  - `docker.action` (create/start/stop/restart/kill/remove/pause/unpause,
+    one-shot `container.logs` with 2 MiB cap, `image.pull`, `image.remove`);
+  - `docker.compose.action` and `docker.compose.action.v2` (`up`, `down`,
+    `restart`, `pull`, `deploy` with private managed stack directories,
+    label-verified selection, verified HTTPS root CA bridge, 5 min timeout,
+    64 KiB output cap through the command rules);
+  - `docker.endpoint.test` (single-flight validated endpoint probe with 5 s
+    timeout and asset correlation);
+  - `docker.logs.start` / `docker.logs.stop` (up to 5 concurrent TTY or
+    multiplexed streams with 64 KiB line limit) and `docker.exec.start` /
+    `input` / `resize` / `close` (up to 10 interactive hijacked exec sessions);
+  - the endpoint in each heartbeat's `connectors`, and `cap_docker=manage`
+    when the collector is active;
 - sends a Linux host's web services without being asked, as Go's web
   service collector does (`crates/capabilities/src/webservices/`):
   `webservice.report` an interval after start and then every
@@ -227,7 +230,8 @@ set a `cap_*` key itself. On Linux that is `cap_disks=list`,
 (else `list`); with `systemctl` on `PATH` `cap_services=list,action`; with
 a package manager `cap_packages=list,action` (or `list` with only
 `dpkg-query`/`rpm`); with `journalctl` `cap_logs=stored,query,stream`,
-without it `cap_logs=stored`; and with `/usr/bin/systemctl` present, `"power"` in heartbeat `capabilities` and
+without it `cap_logs=stored`; when Docker is reachable at start,
+`cap_docker=manage`; and with `/usr/bin/systemctl` present, `"power"` in heartbeat `capabilities` and
 `power_actions=reboot,shutdown` in metadata; and `"files"` in heartbeat
 `capabilities` for the Linux file manager.
 A page whose program is missing is not registered and sends no `cap_*` key
@@ -400,17 +404,13 @@ This binary is not hardened and not a replacement for the Go agent:
 - no `cap_*` words for pages this agent does not answer;
 - no `df -kP` fallback: when `/proc/mounts` cannot be read, `disk.list`
   replies with an error saying so (Go runs `df` then);
-- remaining actions not yet ported: Docker/Compose actions and
-  `agent.settings.apply` are not advertised, so the Hub does not send them;
-  one that arrives anyway is ignored and logged once at debug level;
+- remaining actions not yet ported: `agent.settings.apply` is not advertised,
+  so the Hub does not send it; one that arrives anyway is ignored and logged
+  once at debug level;
 - no HTTP heartbeat while the WebSocket is down;
 - no start without a Hub address: Go runs on and its status page says
   `disconnected`; this agent exits (the apps never start it without one);
 - no Windows parent watch (Go waits on a process handle there);
-- no Docker request that changes anything: container and Compose actions,
-  exec, container logs and the endpoint test are not advertised
-  (`cap_docker=manage`), so the Hub refuses them; Docker is read only over
-  a Unix socket (Go also reads an http(s) endpoint);
 - web service probes and proxy API requests read no `HTTP_PROXY` variable,
   speak HTTP/1.1 only and open a connection per request;
 - no terminal or Remote View pages;

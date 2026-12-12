@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use labtether_agent_core::Stop;
 
 use super::{Folder, TESTDATA};
-use crate::docker::engine::{self, BODY_LIMIT, Blocking, EngineApi, EngineError, Socket};
+use crate::docker::engine::{self, BODY_LIMIT, Blocking, EngineApi, EngineError};
+use crate::docker::transport::EngineEndpoint;
 
 /// How the stand-in answers one request target.
 pub(crate) enum Reply {
@@ -154,7 +155,7 @@ fn serve(
 }
 
 fn engine_for(stand_in: &StandIn, stop: &Stop) -> Blocking {
-    Blocking::new(Socket(stand_in.socket.clone()), stop).unwrap()
+    Blocking::new(EngineEndpoint::unix(stand_in.socket.clone()), stop).unwrap()
 }
 
 // Faults: a versioned path (`/v1.45/...`) or a missing `Host` (the engine
@@ -196,7 +197,7 @@ fn reads_unversioned_paths_and_refuses_error_replies() {
         "{refused}"
     );
     assert!(!engine::ping(
-        &Socket(stand_in.socket.clone()),
+        &EngineEndpoint::unix(stand_in.socket.clone()),
         Duration::from_secs(2)
     ));
     let heads = stand_in.requests.lock().unwrap().clone();

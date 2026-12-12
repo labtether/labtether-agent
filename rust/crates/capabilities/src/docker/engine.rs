@@ -1,38 +1,27 @@
-//! The Docker Engine API over its Unix socket, as Go's `dockerClient`
-//! (`client.go`) reads it: hyper's HTTP/1 client on a tokio Unix stream,
-//! one connection per request, unversioned paths (no API version is
-//! negotiated or sent, so the engine answers in its own current version),
-//! 5 s to connect, 30 s for a whole request, and at most 10 MiB of a reply
-//! read (Go's `io.LimitReader`: the rest is cut, so the JSON fails). The
-//! event stream has no overall limit.
-//!
-//! The collector threads are not async: each holds a [`Blocking`] engine,
-//! a current-thread runtime of its own, and every request ends when the
-//! agent stops.
+//! Read-only Docker Engine API helpers, event streaming, blocking collector
+//! wrapper, and endpoint reachability probes.
 
 use std::future::Future;
-use std::path::PathBuf;
 use std::time::Duration;
 
-use http::{Request, header};
-use http_body_util::{BodyExt, Empty};
-use hyper::body::{Bytes, Incoming};
-use hyper::client::conn::http1;
-use hyper_util::rt::TokioIo;
+use http::Method;
+use http_body_util::BodyExt;
+use hyper::body::Incoming;
 use labtether_agent_core::{OnStop, Stop};
-use tokio::net::UnixStream;
+use labtether_agent_security::outbound::Outbound;
 use tokio::sync::watch;
 
 use super::raw::{self, Event};
+use super::transport::{Connection, EngineEndpoint};
 
 /// Go's `http.Client.Timeout` for the collector.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// Go's `net.DialTimeout` for the Unix socket.
+/// Go's `net.DialTimeout` for Docker connections.
 pub(crate) const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Go's `io.LimitReader` on a reply.
 pub(crate) const BODY_LIMIT: usize = 10 * 1024 * 1024;
 
-/// Why a read failed. Go only logs these; nothing goes to the Hub.
+/// Why an Engine API call failed.
 #[derive(Debug)]
 pub(crate) enum EngineError {
     Io(std::io::Error),
@@ -62,10 +51,25 @@ impl std::fmt::Display for EngineError {
     }
 }
 
-/// What the collector reads the engine through; the tests answer it with
-/// recorded engine replies.
+#[derive(Debug)]
+pub(crate) enum ComposeLookupError {
+    NoContainers,
+    Other(String),
+}
+
+impl std::fmt::Display for ComposeLookupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoContainers => {
+                f.write_str("Compose selection inventory is missing or incomplete")
+            }
+            Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
+/// Read-only Engine API interface used by collector and fixture tests.
 pub(crate) trait EngineApi {
-    /// `GET path`: the body of a reply under 300, or an error.
     fn get(&self, path: &str) -> Result<Vec<u8>, EngineError>;
 }
 
@@ -91,14 +95,13 @@ pub(crate) fn volumes(api: &dyn EngineApi) -> Result<Vec<raw::Volume>, EngineErr
         .map_err(EngineError::Json)
 }
 
-/// One sample: Go's `containerStats`, `stream=false`.
 pub(crate) fn stats(api: &dyn EngineApi, id: &str) -> Result<raw::Stats, EngineError> {
     let path = format!("/containers/{}/stats?stream=false", path_segment(id.trim()));
     raw::parse(&api.get(&path)?).map_err(EngineError::Json)
 }
 
 /// Go's `url.PathEscape`.
-fn path_segment(value: &str) -> String {
+pub(crate) fn path_segment(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~$&+=:@".contains(&byte) {
@@ -110,90 +113,33 @@ fn path_segment(value: &str) -> String {
     out
 }
 
-/// Ends the connection's task when the request is done with it.
-struct Connection(tokio::task::JoinHandle<()>);
-
-impl Drop for Connection {
-    fn drop(&mut self) {
-        self.0.abort();
+/// Go's `url.QueryEscape`.
+pub(crate) fn query_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(byte as char);
+        } else if byte == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
     }
+    out
 }
 
-/// The engine's Unix socket.
-#[derive(Debug, Clone)]
-pub(crate) struct Socket(pub PathBuf);
-
-impl Socket {
-    async fn open(
-        &self,
-        path: &str,
-    ) -> Result<(hyper::Response<Incoming>, Connection), EngineError> {
-        let stream = tokio::time::timeout(DIAL_TIMEOUT, UnixStream::connect(&self.0))
-            .await
-            .map_err(|_| EngineError::Timeout)?
-            .map_err(EngineError::Io)?;
-        let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
-            .await
-            .map_err(EngineError::Http)?;
-        let connection = Connection(tokio::spawn(async move {
-            let _ = connection.await;
-        }));
-        let request = Request::get(path)
-            .header(header::HOST, "localhost")
-            .body(Empty::<Bytes>::new())
-            .map_err(|error| EngineError::Io(std::io::Error::other(error)))?;
-        let response = sender
-            .send_request(request)
-            .await
-            .map_err(EngineError::Http)?;
-        Ok((response, connection))
-    }
-
-    /// Go's `dockerClient.get`.
-    pub async fn get(&self, path: &str) -> Result<Vec<u8>, EngineError> {
-        let exchange = async {
-            let (response, _connection) = self.open(path).await?;
-            let code = response.status().as_u16();
-            let body = read_limited(response.into_body()).await?;
-            if code >= 300 {
-                let body = String::from_utf8_lossy(&body).trim().to_owned();
-                return Err(EngineError::Status {
-                    path: path.to_owned(),
-                    code,
-                    body,
-                });
-            }
-            Ok(body)
-        };
-        tokio::time::timeout(REQUEST_TIMEOUT, exchange)
-            .await
-            .map_err(|_| EngineError::Timeout)?
-    }
-
-    /// Go's `streamEvents`: `GET /events`, read as one JSON value after
-    /// another. As Go, the status is not checked.
+impl EngineEndpoint {
+    /// Go's `streamEvents`: `GET /events` decoded as a JSON value stream.
     pub async fn events(&self) -> Result<EventStream, EngineError> {
-        let (response, connection) = self.open("/events").await?;
+        let (response, connection) = self
+            .open_request(Method::GET, "/events", None, None)
+            .await?;
         Ok(EventStream {
             body: response.into_body(),
             buffer: Vec::new(),
             _connection: connection,
         })
     }
-}
-
-async fn read_limited(mut body: Incoming) -> Result<Vec<u8>, EngineError> {
-    let mut data = Vec::new();
-    while let Some(frame) = body.frame().await {
-        if let Ok(chunk) = frame.map_err(EngineError::Http)?.into_data() {
-            let room = BODY_LIMIT - data.len();
-            data.extend_from_slice(&chunk[..chunk.len().min(room)]);
-            if data.len() >= BODY_LIMIT {
-                break;
-            }
-        }
-    }
-    Ok(data)
 }
 
 /// The engine's event stream.
@@ -204,8 +150,6 @@ pub(crate) struct EventStream {
 }
 
 impl EventStream {
-    /// The next event; `None` when the stream ended. A value that is not an
-    /// event, or one over 10 MiB, ends it with an error, as Go's decoder.
     pub async fn next(&mut self) -> Result<Option<Event>, EngineError> {
         loop {
             let mut values =
@@ -238,14 +182,14 @@ impl EventStream {
 /// An engine for one collector thread: requests run on the thread's own
 /// runtime and end with [`EngineError::Stopped`] when the agent stops.
 pub(crate) struct Blocking {
-    pub socket: Socket,
+    pub socket: EngineEndpoint,
     runtime: tokio::runtime::Runtime,
     stopped: watch::Receiver<bool>,
     _hook: OnStop,
 }
 
 impl Blocking {
-    pub fn new(socket: Socket, stop: &Stop) -> std::io::Result<Self> {
+    pub fn new(socket: EngineEndpoint, stop: &Stop) -> std::io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -261,7 +205,6 @@ impl Blocking {
         })
     }
 
-    /// Runs `work` until it ends or the agent stops.
     pub fn run<T>(
         &self,
         work: impl Future<Output = Result<T, EngineError>>,
@@ -282,20 +225,51 @@ impl EngineApi for Blocking {
     }
 }
 
-/// Go's `PingDockerEndpoint` on a Unix socket: `GET /_ping` within
-/// `limit`, on a runtime of its own (callable from any thread that is not
-/// inside a runtime).
-pub(crate) fn ping(socket: &Socket, limit: Duration) -> bool {
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+/// Runs a single-shot async future on a fresh current-thread runtime.
+pub(crate) fn block_on_once<T>(future: impl Future<Output = T>) -> Result<T, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-    else {
-        return false;
-    };
+        .map_err(|e| format!("failed to create runtime: {e}"))?;
+    Ok(runtime.block_on(future))
+}
+
+/// Go's `PingDockerEndpoint`: `GET /_ping` within `limit`.
+pub(crate) fn ping(endpoint: &EngineEndpoint, limit: Duration) -> bool {
+    check_endpoint_with(endpoint, limit).is_ok()
+}
+
+/// Probes `endpoint` with `GET /_ping` within `limit`.
+pub(crate) fn check_endpoint_with(
+    endpoint: &EngineEndpoint,
+    limit: Duration,
+) -> Result<(), EngineError> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(EngineError::Io)?;
     runtime.block_on(async {
-        matches!(
-            tokio::time::timeout(limit, socket.get("/_ping")).await,
-            Ok(Ok(_))
-        )
+        match tokio::time::timeout(limit, endpoint.get("/_ping")).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err(EngineError::Timeout),
+        }
     })
+}
+
+/// Parses and probes a raw Docker endpoint string using `outbound` policy.
+pub(crate) fn check_endpoint(
+    raw: &str,
+    outbound: &Outbound,
+    limit: Duration,
+) -> Result<(), EngineError> {
+    let endpoint = EngineEndpoint::parse(raw, outbound)
+        .map_err(|msg| EngineError::Io(std::io::Error::other(msg)))?;
+    if !endpoint.exists_if_unix() {
+        return Err(EngineError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "docker socket does not exist",
+        )));
+    }
+    check_endpoint_with(&endpoint, limit)
 }

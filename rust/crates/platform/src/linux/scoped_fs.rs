@@ -270,6 +270,21 @@ impl ScopedRoot {
         Ok(File::from(fd))
     }
 
+    /// Creates or truncates a regular file beneath this root without following
+    /// a final symlink (`O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW`).
+    pub fn open_file_write_trunc(&self, rel: &str, perm: u32) -> io::Result<File> {
+        let _ = split_parent(rel)?;
+        let fd = openat2(
+            &self.dir,
+            rel,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::from_bits_truncate(perm & 0o777),
+            ResolveFlags::BENEATH,
+        )
+        .map_err(io::Error::from)?;
+        Ok(File::from(fd))
+    }
+
     /// Opens a directory beneath this root for bounded listing/traversal.
     pub fn open_dir(&self, rel: &str) -> io::Result<ScopedDir> {
         let rel = normalize_rel(rel)?;

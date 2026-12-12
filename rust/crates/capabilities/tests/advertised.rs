@@ -32,6 +32,16 @@ const HUB_WORDS: &[(&str, &str, &str)] = &[
     ("ssh_key.install", "cap_ssh_keys", "manage"),
     ("ssh_key.remove", "cap_ssh_keys", "manage"),
     ("command.request", "cap_commands", "run"),
+    ("docker.action", "cap_docker", "manage"),
+    ("docker.compose.action", "cap_docker", "manage"),
+    ("docker.compose.action.v2", "cap_docker", "manage"),
+    ("docker.endpoint.test", "cap_docker", "manage"),
+    ("docker.logs.start", "cap_docker", "manage"),
+    ("docker.logs.stop", "cap_docker", "manage"),
+    ("docker.exec.start", "cap_docker", "manage"),
+    ("docker.exec.input", "cap_docker", "manage"),
+    ("docker.exec.resize", "cap_docker", "manage"),
+    ("docker.exec.close", "cap_docker", "manage"),
 ];
 
 /// The Hub's heartbeat `capabilities` list rules: `(request, capability)`.
