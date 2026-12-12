@@ -9,7 +9,9 @@ use std::os::fd::BorrowedFd;
 
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, kill_process as sys_kill, kill_process_group, waitid,
+};
 
 fn to_pid(raw: u32) -> io::Result<Pid> {
     i32::try_from(raw)
@@ -42,6 +44,31 @@ pub fn kill_group(pgid: u32) -> io::Result<()> {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
         Err(error) => Err(error.into()),
     }
+}
+
+/// Go's `KillProcess` (`internal/agentcore/system/process_kill_unix.go`):
+/// sends `SIGTERM` (default when empty), `SIGKILL`, `SIGINT`, or `SIGHUP` to
+/// `pid`. Rejects any other signal name.
+pub fn kill_process(pid: i64, signal: &str) -> Result<(), String> {
+    let (sig, sig_name) = match signal {
+        "SIGKILL" => (Signal::KILL, "killed"),
+        "SIGINT" => (Signal::INT, "interrupt"),
+        "SIGHUP" => (Signal::HUP, "hangup"),
+        "SIGTERM" | "" => (Signal::TERM, "terminated"),
+        other => return Err(format!("unsupported signal: {other:?}")),
+    };
+    let Some(target) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        return Err(format!(
+            "kill pid {pid} signal {sig_name}: {}",
+            io::Error::from(Errno::SRCH)
+        ));
+    };
+    sys_kill(target, sig).map_err(|errno| {
+        format!(
+            "kill pid {pid} signal {sig_name}: {}",
+            io::Error::from(errno)
+        )
+    })
 }
 
 /// What woke a reader in [`wait_readable`].

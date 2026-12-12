@@ -28,9 +28,15 @@ mod log_stream;
 #[cfg(target_os = "linux")]
 mod logs;
 #[cfg(target_os = "linux")]
+mod power;
+#[cfg(target_os = "linux")]
+mod process_kill;
+#[cfg(target_os = "linux")]
 mod services;
 #[cfg(target_os = "linux")]
 mod tailscale;
+#[cfg(target_os = "linux")]
+mod wol;
 
 /// The command rules over the test machine's usual `PATH`.
 #[cfg(target_os = "linux")]

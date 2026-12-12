@@ -3,7 +3,7 @@
 //! of the Go agent's remote command path (`exec_capture.go`).
 
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread;
@@ -137,95 +137,50 @@ impl CommandPolicy {
     /// no stdin, and its own process group. It blocks the calling thread;
     /// async callers use `spawn_blocking`.
     pub fn run(&self, request: &RunRequest) -> Result<Finished, RunError> {
-        let mut command = self.command(request)?;
+        let command = self.command(request)?;
+        spawn_and_wait(
+            command,
+            request.capture,
+            request.output_limit,
+            request.timeout,
+            request.wait_delay,
+        )
+    }
 
-        // Dropping `cancel_tx` stops every reader still waiting on a pipe.
-        // Both ends are close-on-exec, so the command never inherits them.
-        let (cancel, cancel_tx) = std::io::pipe().map_err(RunError::Start)?;
-        let cancel_out = cancel.try_clone().map_err(RunError::Start)?;
-        let cancel_err = cancel.try_clone().map_err(RunError::Start)?;
-        drop(cancel);
-        let (done, done_rx) = reader_channel();
-        let (output, stderr, readers);
-        let mut child;
-        match request.capture {
-            Capture::Combined => {
-                let (reader, writer) = std::io::pipe().map_err(RunError::Start)?;
-                let writer_err = writer.try_clone().map_err(RunError::Start)?;
-                command.stdout(writer).stderr(writer_err);
-                child = command.spawn().map_err(RunError::Start)?;
-                // The command holds the pipe's write ends; drop them so the
-                // reader sees the end once the child and its descendants do.
-                drop(command);
-                output = spawn_reader(reader, request.output_limit, cancel_out, &done);
-                stderr = None;
-                readers = 1;
-            }
-            Capture::Stdout => {
-                command.stdout(Stdio::piped()).stderr(Stdio::piped());
-                child = command.spawn().map_err(RunError::Start)?;
-                drop(command);
-                let out = child.stdout.take().ok_or_else(missing_pipe)?;
-                let err = child.stderr.take().ok_or_else(missing_pipe)?;
-                output = spawn_reader(out, request.output_limit, cancel_out, &done);
-                stderr = Some(spawn_reader(
-                    err,
-                    COMMAND_STDERR_CAPTURE_LIMIT,
-                    cancel_err,
-                    &done,
-                ));
-                readers = 2;
-            }
+    /// Runs a fixed-table host power executable with the sanitized child
+    /// environment, bypassing the exec allowlist just as Go's
+    /// `execPowerCommandRunner` (`internal/agentcore/power_backend.go`) does:
+    /// shutdown tools are not on the allowlist, and a custom list without
+    /// `systemctl` must not stop reboots. `executable` must be an absolute
+    /// path from a closed platform table, never a value from a Hub message.
+    pub fn run_fixed_power_command(
+        &self,
+        executable: &Path,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<Finished, RunError> {
+        if !executable.is_absolute() {
+            return Err(RunError::Start(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "power executable path must be absolute",
+            )));
         }
-
-        let mut waiter = None;
-        let timed_out = match request.timeout {
-            None => false,
-            Some(timeout) => {
-                let pid = child.id();
-                let (ended, ended_rx) = channel();
-                waiter = Some(thread::spawn(move || {
-                    let _ = process::wait_ended(pid);
-                    let _ = ended.send(());
-                }));
-                let expired = matches!(
-                    ended_rx.recv_timeout(timeout),
-                    Err(RecvTimeoutError::Timeout)
-                );
-                if expired && process::kill_group(pid).is_err() {
-                    let _ = child.kill();
-                }
-                expired
-            }
-        };
-        // Join the waiter before the child is reaped: it waits on the child's
-        // process ID, which stays reserved only until then.
-        if let Some(waiter) = waiter {
-            let _ = waiter.join();
-        }
-        let status = child.wait();
-        // After a timeout a descendant that left the group (setsid) can still
-        // hold a pipe, so the drain is always bounded then.
-        let bound = if timed_out {
-            Some(request.wait_delay.unwrap_or(DEFAULT_WAIT_DELAY))
-        } else {
-            request.wait_delay
-        };
-        let closed = wait_for_readers(&done_rx, readers, bound);
-        // Stop the readers still waiting and join them, so no thread (and no
-        // output buffer) outlives this call.
-        drop(cancel_tx);
-        let output = join(output);
-        let stderr = stderr.map(join);
-        let status = status.map_err(RunError::Wait)?;
-        Ok(Finished {
-            truncated: output.truncated(),
-            output: output.bytes().to_vec(),
-            stderr: stderr.map(|s| s.bytes().to_vec()).unwrap_or_default(),
-            status,
-            timed_out,
-            output_held: !closed,
-        })
+        // The one place a process is built (see rust/clippy.toml).
+        #[allow(clippy::disallowed_methods)]
+        let mut command = Command::new(executable);
+        command
+            .args(args)
+            .env_clear()
+            .envs(self.child_env.iter().map(|(key, value)| (key, value)))
+            .stdin(Stdio::null())
+            .process_group(0);
+        spawn_and_wait(
+            command,
+            Capture::Combined,
+            DEFAULT_COMMAND_OUTPUT_LIMIT,
+            Some(timeout),
+            Some(DEFAULT_WAIT_DELAY),
+        )
     }
 
     /// The checked command for `request`, not started: the program checked
@@ -272,6 +227,102 @@ impl CommandPolicy {
             }
         })
     }
+}
+
+fn spawn_and_wait(
+    mut command: Command,
+    capture: Capture,
+    output_limit: usize,
+    timeout: Option<Duration>,
+    wait_delay: Option<Duration>,
+) -> Result<Finished, RunError> {
+    // Dropping `cancel_tx` stops every reader still waiting on a pipe.
+    // Both ends are close-on-exec, so the command never inherits them.
+    let (cancel, cancel_tx) = std::io::pipe().map_err(RunError::Start)?;
+    let cancel_out = cancel.try_clone().map_err(RunError::Start)?;
+    let cancel_err = cancel.try_clone().map_err(RunError::Start)?;
+    drop(cancel);
+    let (done, done_rx) = reader_channel();
+    let (output, stderr, readers);
+    let mut child;
+    match capture {
+        Capture::Combined => {
+            let (reader, writer) = std::io::pipe().map_err(RunError::Start)?;
+            let writer_err = writer.try_clone().map_err(RunError::Start)?;
+            command.stdout(writer).stderr(writer_err);
+            child = command.spawn().map_err(RunError::Start)?;
+            // The command holds the pipe's write ends; drop them so the
+            // reader sees the end once the child and its descendants do.
+            drop(command);
+            output = spawn_reader(reader, output_limit, cancel_out, &done);
+            stderr = None;
+            readers = 1;
+        }
+        Capture::Stdout => {
+            command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            child = command.spawn().map_err(RunError::Start)?;
+            drop(command);
+            let out = child.stdout.take().ok_or_else(missing_pipe)?;
+            let err = child.stderr.take().ok_or_else(missing_pipe)?;
+            output = spawn_reader(out, output_limit, cancel_out, &done);
+            stderr = Some(spawn_reader(
+                err,
+                COMMAND_STDERR_CAPTURE_LIMIT,
+                cancel_err,
+                &done,
+            ));
+            readers = 2;
+        }
+    }
+
+    let mut waiter = None;
+    let timed_out = match timeout {
+        None => false,
+        Some(timeout) => {
+            let pid = child.id();
+            let (ended, ended_rx) = channel();
+            waiter = Some(thread::spawn(move || {
+                let _ = process::wait_ended(pid);
+                let _ = ended.send(());
+            }));
+            let expired = matches!(
+                ended_rx.recv_timeout(timeout),
+                Err(RecvTimeoutError::Timeout)
+            );
+            if expired && process::kill_group(pid).is_err() {
+                let _ = child.kill();
+            }
+            expired
+        }
+    };
+    // Join the waiter before the child is reaped: it waits on the child's
+    // process ID, which stays reserved only until then.
+    if let Some(waiter) = waiter {
+        let _ = waiter.join();
+    }
+    let status = child.wait();
+    // After a timeout a descendant that left the group (setsid) can still
+    // hold a pipe, so the drain is always bounded then.
+    let bound = if timed_out {
+        Some(wait_delay.unwrap_or(DEFAULT_WAIT_DELAY))
+    } else {
+        wait_delay
+    };
+    let closed = wait_for_readers(&done_rx, readers, bound);
+    // Stop the readers still waiting and join them, so no thread (and no
+    // output buffer) outlives this call.
+    drop(cancel_tx);
+    let output = join(output);
+    let stderr = stderr.map(join);
+    let status = status.map_err(RunError::Wait)?;
+    Ok(Finished {
+        truncated: output.truncated(),
+        output: output.bytes().to_vec(),
+        stderr: stderr.map(|s| s.bytes().to_vec()).unwrap_or_default(),
+        status,
+        timed_out,
+        output_held: !closed,
+    })
 }
 
 fn missing_pipe() -> RunError {

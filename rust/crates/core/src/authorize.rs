@@ -9,12 +9,16 @@
 //! carries none, so nothing is checked, as in Go. The whole Go table is
 //! here, so a feature added later is covered without touching this file.
 //!
-//! Not ported yet: the `power.result` refusal Go sends when it drops a
-//! `power.action` (there is no power feature).
+//! When a `power.action` is rejected for lacking a capability claim,
+//! [`power_capability_denied`] builds Go's explicit `power.result` refusal
+//! (`code=capability_denied`).
 
 use std::collections::HashSet;
 
 use data_encoding::{BASE64URL, BASE64URL_NOPAD, Encoding};
+use labtether_protocol::{
+    MSG_POWER_RESULT, Message, PowerActionData, PowerResultCode, PowerResultData, PowerResultStatus,
+};
 use serde_json::Value;
 
 const SETTINGS: &[&str] = &["agent.settings.apply", "agent.settings", "settings.apply"];
@@ -123,6 +127,29 @@ pub fn allows(token: Option<&str>, required: &[&str]) -> bool {
     required
         .iter()
         .any(|name| claims.contains(&name.trim().to_lowercase()))
+}
+
+/// Go's `sendPowerRejectionForMessage` for `capability_denied`: builds a
+/// `power.result` refusal when the rejected `power.action` carries a
+/// valid request ID and action, or `None` otherwise.
+pub(crate) fn power_capability_denied(message: &Message, asset_id: &str) -> Option<Message> {
+    let request_id = message.id.trim();
+    if request_id.is_empty() || request_id.len() > 128 {
+        return None;
+    }
+    let candidate: PowerActionData = message.decode().ok()?;
+    if !candidate.action.is_valid() {
+        return None;
+    }
+    let result = PowerResultData {
+        request_id: request_id.to_owned(),
+        asset_id: asset_id.to_owned(),
+        action: candidate.action,
+        status: PowerResultStatus::REJECTED,
+        code: PowerResultCode::CAPABILITY_DENIED,
+        message: "agent token does not allow power actions".to_owned(),
+    };
+    Message::with_data(MSG_POWER_RESULT, request_id, &result).ok()
 }
 
 #[cfg(test)]

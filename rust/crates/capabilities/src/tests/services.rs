@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use labtether_protocol::ServiceListData;
+use labtether_protocol::{ServiceActionData, ServiceListData};
 use serde_json::json;
 
 use super::fakebin::{FakeBin, serial};
-use crate::services::{GO_TIMEOUTS, Timeouts, answer, list_services};
+use crate::services::{GO_TIMEOUTS, Timeouts, answer, answer_action, list_services};
 
 const UNITS: &str = "ssh.service loaded active running OpenBSD Secure Shell server\n\
     cups.service not-found inactive dead cups.service\n";
@@ -132,6 +132,7 @@ fn service_list_fallbacks_follow_go() {
     let short = Timeouts {
         unit_files: GO_TIMEOUTS.unit_files,
         units: Duration::from_millis(300),
+        action: GO_TIMEOUTS.action,
     };
     assert_eq!(
         list_services(&bin.policy(&[]), short),
@@ -143,4 +144,72 @@ fn service_list_fallbacks_follow_go() {
         list_services(&empty.policy(&[]), GO_TIMEOUTS),
         Err("systemctl list-units: exec: \"systemctl\": executable file not found in $PATH".into())
     );
+}
+
+// Faults: `service.action` accepts unknown verbs or blank names, starts a
+// blocked `systemctl`, drops output on failure, or mishandles timeouts.
+#[test]
+fn service_action_validates_and_runs_through_policy() {
+    let _serial = serial();
+    let bin = FakeBin::new();
+    bin.program("systemctl", "echo \"ok:$*\"");
+    let req = |action: &str, service: &str| ServiceActionData {
+        request_id: "sa1".into(),
+        service: service.into(),
+        action: action.into(),
+    };
+
+    let bad_action = answer_action(req("reload", "ssh"), &bin.policy(&[]), GO_TIMEOUTS.action);
+    assert!(!bad_action.ok);
+    assert_eq!(
+        bad_action.error,
+        r#"invalid action "reload": must be start, stop, restart, enable, or disable"#
+    );
+    let empty_service = answer_action(req("restart", "  "), &bin.policy(&[]), GO_TIMEOUTS.action);
+    assert!(!empty_service.ok);
+    assert_eq!(empty_service.error, "service name is required");
+    assert_eq!(bin.calls("systemctl"), None);
+
+    let ok = answer_action(
+        req(" restart ", " ssh "),
+        &bin.policy(&[]),
+        GO_TIMEOUTS.action,
+    );
+    assert!(ok.ok);
+    assert_eq!(ok.output, "ok:restart ssh");
+    assert!(ok.error.is_empty());
+    assert_eq!(bin.calls("systemctl").unwrap(), ["restart ssh"]);
+
+    let blocked = answer_action(
+        req("stop", "ssh"),
+        &bin.policy(&["systemctl"]),
+        GO_TIMEOUTS.action,
+    );
+    assert!(!blocked.ok);
+    assert!(blocked.error.contains("blocked by runtime policy"));
+    assert_eq!(bin.calls("systemctl").unwrap().len(), 1);
+
+    let failing = FakeBin::new();
+    failing.program(
+        "systemctl",
+        "echo 'Unit missing.service not found.'; exit 5",
+    );
+    let err = answer_action(
+        req("start", "missing"),
+        &failing.policy(&[]),
+        GO_TIMEOUTS.action,
+    );
+    assert!(!err.ok);
+    assert_eq!(err.output, "Unit missing.service not found.");
+    assert_eq!(err.error, "exit status 5");
+
+    let slow = FakeBin::new();
+    slow.program("systemctl", "exec /bin/sleep 5");
+    let timed = answer_action(
+        req("restart", "ssh"),
+        &slow.policy(&[]),
+        Duration::from_millis(250),
+    );
+    assert!(!timed.ok);
+    assert_eq!(timed.error, "systemctl timed out");
 }

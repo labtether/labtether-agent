@@ -45,19 +45,26 @@ On Linux, the `labtether-agent-rs` binary:
   - `process.list`: `/proc`, with the columns and rounding of the
     `ps -axo user=,pid=,%cpu=,%mem=,rss=,command=` the Go agent runs, then
     Go's sort (CPU or memory) and limit (25 by default);
-- answers the service list and both package lists by running the programs
-  the Go agent runs, with its arguments, timeouts, output limits and error
-  replies, each through the command rules (see "Command rules"):
-  - `service.list`: `systemctl list-unit-files` (10 s) for the unit file
-    states and `systemctl list-units --all` (15 s) for the units, plus the
-    installed services `list-units` leaves out;
-  - `package.list`: the installed list from `dpkg-query`, `rpm`,
-    `pacman -Q` or `apk info -v` (the database of the first package manager
-    found), or with `inventory: upgradable` the available updates from
-    `apt-get --just-print upgrade`, `dnf`/`yum check-update` with `rpm`,
-    `zypper list-updates`, `pacman -Qu` or `apk version -l <` (45 s for
-    the whole list, 2 MiB of output, `LC_ALL=C`); at most 10,000 entries
-    and an 8 MiB reply, as in Go;
+  - `process.kill`: refuses `pid <= 1` and delivers `SIGTERM` (default),
+    `SIGKILL`, `SIGINT`, or `SIGHUP` through safe `rustix::process::kill_process`;
+  - `wol.send`: builds the 102-byte magic packet and sends it over UDP
+    (`255.255.255.255:9` by default);
+- answers service, package, and host power operations on Linux by running
+  the programs the Go agent runs, with its arguments, timeouts, output limits
+  and error replies:
+  - `service.list` and `service.action`: `systemctl list-unit-files` (10 s),
+    `systemctl list-units --all` (15 s), and `systemctl <action> <service>`
+    (30 s, for `start`, `stop`, `restart`, `enable`, `disable`) through the
+    command rules;
+  - `package.list` and `package.action`: installed and upgradable inventories
+    plus `install`, `remove`, `upgrade` (`update` alias) across `apt-get`,
+    `dnf`, `yum`, `zypper`, `pacman`, and `apk` with Go's package-name
+    policy, 10-minute shared timeout, 64 KiB output cap, and reboot-required
+    detection;
+  - `power.action`: serialized host `reboot` / `shutdown` via fixed-table
+    `/usr/bin/systemctl reboot|poweroff --no-wall` (8 s timeout, sanitized
+    child env), strict unknown-field rejection, asset correlation, busy
+    rejection, and `power.result` capability-denial replies;
 - answers two more pages on Linux, each program through the command rules:
   - `users.list`: runs `who` and reads its lines as Go does, login times in
     the host's zone (`TZ`, else `/etc/localtime`, read with Go's rules)
@@ -196,21 +203,21 @@ with 422 `agent_unsupported` (the Hub's `internal/agentcaps`). Each `cap_*`
 word comes with the handler that answers it: registering a handler adds the
 Hub's word for that request (`crates/core/src/offers.rs`), and no page can
 set a `cap_*` key itself. On Linux that is `cap_disks=list`,
-`cap_network=list`, `cap_processes=list`, `cap_users=list`,
-`cap_schedules=list` and `cap_web_services=sync`; with `systemctl` in the
-agent's `PATH`
-`cap_services=list`; with a package tool `cap_packages=list`; with
-`journalctl` `cap_logs=stored,query,stream`, without it `cap_logs=stored`.
+`cap_network=list`, `cap_processes=list,kill`, `cap_users=list`,
+`cap_schedules=list`, `cap_web_services=sync`, and `cap_wol=send`; with
+`systemctl` on `PATH` `cap_services=list,action`; with a package manager
+`cap_packages=list,action` (or `list` with only `dpkg-query`/`rpm`); with
+`journalctl` `cap_logs=stored,query,stream`, without it `cap_logs=stored`;
+and with `/usr/bin/systemctl` present, `"power"` in heartbeat
+`capabilities` and `power_actions=reboot,shutdown` in metadata.
 A page whose program is missing is not registered and sends no `cap_*` key
-(Go sends an empty value and answers with an error). Go sends `list,action`
-for services and packages; this agent has no actions, so it sends `list`.
+(Go sends an empty value and answers with an error).
 The host keys are Go's: `network_backend=ifconfig` and
 `network_action_backend=none` (a Linux host without `netplan` or `nmcli`),
 `service_backend` (`systemd` or `none`), `package_backend` (the tool Go would
 name: `apt-get`, `dnf`, `yum`, `zypper`, `pacman`, `apk`, else `dpkg-query`
 or `rpm`, or `none`) and `log_backend` (`journalctl` or `none`). Both agents
-decide these once at start. The `capabilities` list stays empty, so the Hub
-offers no terminal, desktop, files or power. Linux sends no `agent_edition`:
+decide these once at start. Linux sends no `agent_edition`:
 the Hub reports an edition only for `monitoring`, and the console shows none
 without it. On Linux, when `tailscale` is on `PATH` and allowed by the
 command rules, `tailscale status --json` and `tailscale version` populate
@@ -373,10 +380,10 @@ This binary is not hardened and not a replacement for the Go agent:
 - no `cap_*` words for pages this agent does not answer;
 - no `df -kP` fallback: when `/proc/mounts` cannot be read, `disk.list`
   replies with an error saying so (Go runs `df` then);
-- no actions: `process.kill`, `network.action`, `service.action`,
-  `package.action` and every other request without a handler is not
-  advertised, so the Hub does not send it; one that arrives anyway is
-  ignored and logged once at debug level;
+- remaining actions not yet ported: `network.action`, `ssh_key.*`,
+  `command.request`, `files.*`, Docker/Compose actions, and
+  `agent.settings.apply` are not advertised, so the Hub does not send them;
+  one that arrives anyway is ignored and logged once at debug level;
 - no HTTP heartbeat while the WebSocket is down;
 - no start without a Hub address: Go runs on and its status page says
   `disconnected`; this agent exits (the apps never start it without one);

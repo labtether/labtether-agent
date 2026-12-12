@@ -21,13 +21,23 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::offers::{
-    EDITION_KEY, EDITION_MONITORING, MODE_EXPLICIT, MODE_KEY, is_no_request_token, is_reserved_key,
-    request_word,
+    EDITION_KEY, EDITION_MONITORING, MODE_EXPLICIT, MODE_KEY, Offer, is_no_request_token,
+    is_reserved_key, request_offer,
 };
 use crate::producers::{HubSender, Producer, Stop};
 
 /// A handler run on a worker thread: the request in, the reply (if any) out.
 pub type Work = Arc<dyn Fn(&Message) -> Option<Message> + Send + Sync>;
+
+/// Per-request connection context passed to handlers registered with
+/// [`Features::on_message_with_context`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RequestContext {
+    pub asset_id: String,
+}
+
+/// A handler run on a worker thread that also receives [`RequestContext`].
+pub type ContextWork = Arc<dyn Fn(&Message, &RequestContext) -> Option<Message> + Send + Sync>;
 
 /// What a feature puts in each heartbeat's `connectors` list. Called for
 /// every heartbeat on the connection's task, so it must return at once
@@ -44,24 +54,26 @@ const CORE_TYPES: [&str; 6] = [
     MSG_ENROLLMENT_REJECTED,
 ];
 
-/// What the heartbeat metadata says this agent can do: the capability
-/// mode, the edition, the `cap_*` words and the `*_backend` keys. The
-/// heartbeat's `capabilities` list is always empty: no request this agent
-/// answers needs a word there.
+/// What the heartbeat tells the Hub this agent can do: the capability
+/// mode, the edition, the `cap_*` words, the `*_backend` keys, and the
+/// heartbeat's `capabilities` list (such as `power`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Advertised {
     pub metadata: BTreeMap<String, String>,
+    pub capabilities: Vec<String>,
 }
 
 /// The request handlers and the advertisement of every feature in a build.
 #[derive(Clone, Default)]
 pub struct Features {
-    work: Vec<(&'static str, Work)>,
+    work: Vec<(&'static str, ContextWork)>,
     producers: Vec<(&'static str, Producer)>,
     connectors: Vec<Connectors>,
     /// `(key, token)` in the order added: the words of the registered
     /// handlers and the tokens that make the Hub send nothing.
     words: Vec<(&'static str, &'static str)>,
+    /// Tokens for the heartbeat's `capabilities` list, in the order added.
+    capabilities: Vec<&'static str>,
     /// Keys that describe the host, such as `service_backend`.
     facts: BTreeMap<String, String>,
     monitoring: bool,
@@ -134,14 +146,30 @@ impl Features {
         request: &'static str,
         answer: impl Fn(&Message) -> Option<Message> + Send + Sync + 'static,
     ) {
+        self.on_message_with_context(request, move |message, _| answer(message));
+    }
+
+    /// Like [`Features::on_message`], also passing [`RequestContext`] (such
+    /// as the current asset ID for `power.action` correlation).
+    ///
+    /// # Panics
+    /// As [`Features::on_request`].
+    pub fn on_message_with_context(
+        &mut self,
+        request: &'static str,
+        answer: impl Fn(&Message, &RequestContext) -> Option<Message> + Send + Sync + 'static,
+    ) {
         assert!(
             !CORE_TYPES.contains(&request) && !self.handles(request),
             "{request} has two handlers"
         );
-        let word = request_word(request)
+        let offer = request_offer(request)
             .unwrap_or_else(|| panic!("{request} has no word in the Hub's rule (offers.rs)"));
         self.work.push((request, Arc::new(answer)));
-        self.add_word(word);
+        match offer {
+            Offer::Metadata(key, token) => self.add_word((key, token)),
+            Offer::Capability(token) => self.add_capability(token),
+        }
     }
 
     /// Runs `produce` on its own thread while the agent runs, for a feature
@@ -226,25 +254,41 @@ impl Features {
         }
     }
 
+    fn add_capability(&mut self, capability: &'static str) {
+        if !self.capabilities.contains(&capability) {
+            self.capabilities.push(capability);
+        }
+    }
+
     pub fn handles(&self, request: &str) -> bool {
         self.work.iter().any(|(kind, _)| *kind == request)
     }
 
-    /// The handler for `request`, for tests that call it directly.
-    pub fn handler(&self, request: &str) -> Option<&Work> {
+    /// The handler for `request`, for tests that call it directly without
+    /// connection context.
+    pub fn handler(&self, request: &str) -> Option<Work> {
+        let work = self.handler_with_context(request)?;
+        Some(Arc::new(move |message| {
+            work(message, &RequestContext::default())
+        }))
+    }
+
+    /// The handler for `request`, taking a [`RequestContext`], for tests.
+    pub fn handler_with_context(&self, request: &str) -> Option<ContextWork> {
         self.work
             .iter()
             .find(|(kind, _)| *kind == request)
-            .map(|(_, work)| work)
+            .map(|(_, work)| work.clone())
     }
 
     pub fn message_types(&self) -> Vec<&'static str> {
         self.work.iter().map(|(kind, _)| *kind).collect()
     }
 
-    /// The heartbeat metadata for this build: `agent_capability_mode`,
-    /// `agent_edition` for the monitoring edition, one `cap_*` key per page
-    /// with its tokens comma-joined in the order added, and the host keys.
+    /// The heartbeat metadata and `capabilities` list for this build:
+    /// `agent_capability_mode`, `agent_edition` for the monitoring edition,
+    /// one `cap_*` key per page with its tokens comma-joined in the order
+    /// added, the host keys, and the registered `capabilities` tokens.
     pub fn advertised(&self) -> Advertised {
         let mut metadata = self.facts.clone();
         metadata.insert(MODE_KEY.to_owned(), MODE_EXPLICIT.to_owned());
@@ -258,10 +302,18 @@ impl Features {
             }
             value.push_str(token);
         }
-        Advertised { metadata }
+        let capabilities = self
+            .capabilities
+            .iter()
+            .map(|token| (*token).to_owned())
+            .collect();
+        Advertised {
+            metadata,
+            capabilities,
+        }
     }
 
-    pub(crate) fn work(&self) -> impl Iterator<Item = &(&'static str, Work)> {
+    pub(crate) fn work(&self) -> impl Iterator<Item = &(&'static str, ContextWork)> {
         self.work.iter()
     }
 }

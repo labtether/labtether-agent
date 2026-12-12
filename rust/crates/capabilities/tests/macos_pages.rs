@@ -37,6 +37,7 @@ fn macos_builds_only_the_sandbox_pages() {
     handled.sort_unstable();
     assert_eq!(handled, ["disk.list", "network.list"]);
     let advertised = features.advertised();
+    assert!(advertised.capabilities.is_empty());
     let metadata: Vec<(&str, &str)> = advertised
         .metadata
         .iter()

@@ -4,12 +4,10 @@
 //! and the connection counters.
 //!
 //! The agent advertises nothing it cannot do: `agent_capability_mode`, the
-//! `cap_*` and `*_backend` keys come only from the features built in (see
-//! [`crate::Features`]), and the `capabilities` list is empty, so the Hub
-//! offers no terminal, files, desktop, WebRTC or power. `connectors` holds
-//! what the features put there (the Docker endpoint on Linux); Go also
-//! probes local ports for Proxmox, PBS, TrueNAS and Home Assistant, which
-//! this agent does not do.
+//! `cap_*` and `*_backend` keys, and the `capabilities` list come only
+//! from the features built in (see [`crate::Features`]). `connectors` holds
+//! what the features put there (the Docker endpoint and local connector
+//! probes on Linux).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,6 +50,7 @@ impl Default for LinkStats {
 pub struct HeartbeatTemplate {
     source: String,
     metadata: BTreeMap<String, String>,
+    capabilities: Vec<String>,
     connectors: Vec<Connectors>,
 }
 
@@ -60,6 +59,7 @@ impl std::fmt::Debug for HeartbeatTemplate {
         f.debug_struct("HeartbeatTemplate")
             .field("source", &self.source)
             .field("metadata", &self.metadata)
+            .field("capabilities", &self.capabilities)
             .field("connectors", &self.connectors.len())
             .finish()
     }
@@ -90,6 +90,7 @@ impl HeartbeatTemplate {
         Self {
             source: settings.source.clone(),
             metadata,
+            capabilities: advertised.capabilities.clone(),
             connectors,
         }
     }
@@ -100,6 +101,7 @@ impl HeartbeatTemplate {
         Self {
             source: source.to_owned(),
             metadata,
+            capabilities: Vec::new(),
             connectors: Vec::new(),
         }
     }
@@ -164,7 +166,7 @@ impl HeartbeatTemplate {
             status: "online".to_owned(),
             platform: PLATFORM.to_owned(),
             metadata: self.metadata(sample, stats),
-            capabilities: Vec::new(),
+            capabilities: self.capabilities.clone(),
             connectors: self.connectors.iter().flat_map(|list| list()).collect(),
         }
     }
