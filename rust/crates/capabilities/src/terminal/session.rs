@@ -449,7 +449,7 @@ fn truncate_output(bytes: &[u8]) -> String {
     } else {
         bytes
     };
-    trim_space(&lossy(slice)).to_owned()
+    lossy(trim_space(slice))
 }
 
 pub fn send_terminal_started(sink: &dyn ReplySink, session_id: &str, tmux_attached: bool) {

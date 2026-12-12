@@ -108,7 +108,7 @@ pub fn start_tmux_control_terminal(
 
     let mut attach_req =
         RunRequest::new(tmux_path, ["-u", "-C", "attach-session", "-t", &session_id]);
-    attach_req.env_overrides = env;
+    attach_req.env_overrides = env.clone();
     if !clean_dir.is_empty() {
         attach_req.current_dir = Some(PathBuf::from(clean_dir));
     }

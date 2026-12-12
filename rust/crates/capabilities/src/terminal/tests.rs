@@ -6,8 +6,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use data_encoding::BASE64;
-use labtether_agent_config::{CommandSecuritySettings, Environment};
-use labtether_agent_core::{ReplySink, SendError};
+use labtether_agent_config::{Environment, HostFacts, load};
+use labtether_agent_core::ReplySink;
+use labtether_agent_core::outbox::SendError;
 use labtether_agent_platform::look_path;
 use labtether_agent_security::CommandPolicy;
 use labtether_protocol::{
@@ -125,8 +126,12 @@ impl ReplySink for ArcSink {
 fn default_policy() -> Arc<CommandPolicy> {
     let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned());
     let env = Environment::from_pairs(vec![("PATH".to_owned(), path)]);
-    let settings = CommandSecuritySettings::default();
-    Arc::new(CommandPolicy::new(&settings, &env))
+    let host = HostFacts {
+        hostname: "nas01".into(),
+        version: "0.1.0".into(),
+    };
+    let settings = load(&env, &host).unwrap().settings;
+    Arc::new(CommandPolicy::new(&settings.command_security, &env))
 }
 
 // Fault: wrong tmux version gate or wire parser breaks control-mode selection
