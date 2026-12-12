@@ -28,9 +28,12 @@ struct RollbackState {
     last_nm_connections: Vec<String>,
 }
 
+pub(crate) type BackupFn = Box<dyn Fn() -> Result<String, String> + Send + Sync>;
+pub(crate) type RestoreFn = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
 pub(crate) struct NetplanHooks {
-    pub backup: Box<dyn Fn() -> Result<String, String> + Send + Sync>,
-    pub restore: Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+    pub backup: BackupFn,
+    pub restore: RestoreFn,
 }
 
 impl Default for NetplanHooks {

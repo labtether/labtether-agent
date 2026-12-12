@@ -137,7 +137,7 @@ fn install_remove_record_symlink_and_concurrency_match_go() {
 
     // Uninstall removes hub_key and rotated_key, keeping user_key and opts_key.
     let changed = store.remove_recorded_keys().unwrap();
-    assert_eq!(changed, [auth_link.clone()]);
+    assert_eq!(changed, [auth_link]);
     assert!(!record_path.exists());
     let after = fs::read_to_string(&real_file).unwrap();
     assert_eq!(after.trim(), format!("{user_key}\n{opts_key}"));
