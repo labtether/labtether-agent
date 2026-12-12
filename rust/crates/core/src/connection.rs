@@ -74,7 +74,7 @@ pub(crate) fn dial_reason(error: &DialError) -> Option<&'static str> {
             ErrorKind::TimedOut => "timed_out",
             _ => "host_unreachable",
         }),
-        DialError::BadAddress | DialError::Tls(_) => None,
+        DialError::BadAddress | DialError::OutboundBlocked(_) | DialError::Tls(_) => None,
     }
 }
 

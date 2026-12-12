@@ -129,7 +129,7 @@ pub(crate) fn load(env: &Environment, file: &FileProxy) -> ProxySettings {
             .is_some_and(|raw| matches!(raw.as_str(), "true" | "1" | "yes")),
         npm_email: env.raw("LABTETHER_NPM_EMAIL").unwrap_or("").to_owned(),
         npm_password: env.raw("LABTETHER_NPM_PASSWORD").and_then(Secret::exact),
-        outbound: outbound(env),
+        outbound: load_outbound(env),
     }
 }
 
@@ -138,7 +138,8 @@ pub fn from_environment(env: &Environment) -> ProxySettings {
     load(env, &FileProxy::default())
 }
 
-fn outbound(env: &Environment) -> OutboundSettings {
+/// Reads Go's outbound policy variables (`securityruntime/outbound.go`).
+pub fn load_outbound(env: &Environment) -> OutboundSettings {
     let allow_insecure = env.bool_or("LABTETHER_ALLOW_INSECURE_TRANSPORT", false);
     let mut schemes = env
         .csv("LABTETHER_OUTBOUND_ALLOWED_SCHEMES")

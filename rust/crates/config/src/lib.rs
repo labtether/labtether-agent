@@ -21,6 +21,7 @@ pub mod docker;
 mod env;
 pub mod files;
 pub mod gopath;
+pub mod gourl;
 pub mod local_api;
 mod secret;
 mod settings_file;
@@ -135,6 +136,10 @@ pub struct Settings {
     pub log_level: LogLevel,
     /// The rules for commands the agent starts (exec and shell allowlists).
     pub command_security: CommandSecuritySettings,
+    /// Go's outbound network rules (`securityruntime/outbound.go`).
+    pub outbound: OutboundSettings,
+    /// `LABTETHER_LOG_SANITIZE_MAX_LEN` (clamped 64..=4096, default 512).
+    pub log_sanitize_max_len: usize,
     /// Whether the locale (`LC_ALL`, else `LC_CTYPE`, else `LANG`) names a
     /// UTF-8 character set. The process list escapes command lines by it,
     /// as the `ps` the Go agent runs does.
@@ -395,6 +400,8 @@ pub fn load(env: &Environment, host: &HostFacts) -> Result<Loaded, ConfigError> 
         search_path: env.get_or("PATH", "").to_owned(),
         log_level,
         command_security,
+        outbound: web_proxy::load_outbound(env),
+        log_sanitize_max_len: parse_log_sanitize_max_len(env),
         utf8_locale: utf8_locale(env),
         time_zone: env.raw("TZ").map(str::to_owned),
         local_api: local_api::load(env),
@@ -405,6 +412,22 @@ pub fn load(env: &Environment, host: &HostFacts) -> Result<Loaded, ConfigError> 
         ignored_app_variables: local_api::ignored_variables_set(env),
     };
     Ok(Loaded { settings, warnings })
+}
+
+/// Go's `logSanitizeMaxLength` (`securityruntime/log.go`): strict unsigned
+/// decimal digits, clamped to `64..=4096`, default `512`.
+pub fn parse_log_sanitize_max_len(env: &Environment) -> usize {
+    const DEFAULT: usize = 512;
+    const MIN: usize = 64;
+    const MAX: usize = 4096;
+    let Some(raw) = env.get("LABTETHER_LOG_SANITIZE_MAX_LEN") else {
+        return DEFAULT;
+    };
+    if !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return DEFAULT;
+    }
+    raw.parse::<usize>()
+        .map_or(DEFAULT, |value| value.clamp(MIN, MAX))
 }
 
 #[cfg(test)]

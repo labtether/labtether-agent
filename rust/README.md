@@ -353,9 +353,9 @@ compares it with the protocol repo.
 Variables the apps set that this agent does not use yet. Each belongs to a
 feature this agent does not have, so ignoring it changes nothing today; each
 must be read when its feature arrives: `LABTETHER_AUTO_UPDATE` (no
-self-update; the apps set it to `false`), `LABTETHER_OUTBOUND_ALLOW_LOOPBACK`
-(on macOS; on Linux only NPM's requests read it),
-`LABTETHER_DOCKER_*`, `LABTETHER_FILES_ROOT_MODE`,
+self-update; the apps set it to `false`),
+`LABTETHER_DOCKER_*` (on macOS only; read on Linux),
+`LABTETHER_FILES_ROOT_MODE`,
 `LABTETHER_LOG_STREAM_ENABLED` (on macOS only; read on Linux),
 `LABTETHER_WEBRTC_*`,
 `LABTETHER_CAPTURE_FPS` and on macOS the `LABTETHER_SERVICES_DISCOVERY_*`
@@ -366,9 +366,10 @@ The agent lists the ones that are set in one debug line at start.
 
 This binary is not hardened and not a replacement for the Go agent:
 
-- outbound rules for NPM's requests only: the enrollment request and the
-  WebSocket dial do not refuse loopback or private addresses the way the
-  Go agent's outbound policy does;
+- outbound network rules (`crates/security/src/outbound.rs`) apply to
+  enrollment POSTs and NPM proxy requests (matching Go's `enroll.go` and
+  `npm.go`), plus Go's log value sanitizer (`log_sanitize.rs`); file scope
+  comes with the Files page;
 - no `cap_*` words for pages this agent does not answer;
 - no `df -kP` fallback: when `/proc/mounts` cannot be read, `disk.list`
   replies with an error saying so (Go runs `df` then);

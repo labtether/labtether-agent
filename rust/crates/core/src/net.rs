@@ -1,12 +1,13 @@
 //! One TCP (and TLS) dial used by both enrollment and the WebSocket.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use http::Uri;
+use labtether_agent_security::outbound::{Outbound, check_ip, normalize_host};
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -19,6 +20,8 @@ use tokio_rustls::client::TlsStream;
 pub enum DialError {
     #[error("the Hub address has no usable host or scheme")]
     BadAddress,
+    #[error("outbound policy refused the Hub address: {0}")]
+    OutboundBlocked(String),
     #[error("cannot find the Hub's address: {0}")]
     Lookup(io::Error),
     #[error("cannot reach the Hub: {0}")]
@@ -79,7 +82,99 @@ pub async fn dial(endpoint: &Endpoint, tls: &Arc<ClientConfig>) -> Result<HubStr
             "no address found",
         )));
     }
-    let tcp = TcpStream::connect(&addresses[..])
+    connect_addresses(endpoint, &addresses, tls).await
+}
+
+/// Validates `url` and its resolved addresses against `outbound` (Go's
+/// `ValidateOutboundURL` and `dialOutboundValidated`) before opening TCP.
+pub async fn dial_outbound(
+    url: &str,
+    endpoint: &Endpoint,
+    tls: &Arc<ClientConfig>,
+    outbound: &Outbound,
+) -> Result<HubStream, DialError> {
+    let scheme = if endpoint.secure { "https" } else { "http" };
+    let host = normalize_host(&endpoint.host);
+    let addresses = if Outbound::name_to_resolve(url).is_none() {
+        outbound
+            .check_url(url, None)
+            .map_err(DialError::OutboundBlocked)?;
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            check_ip(
+                &host,
+                ip,
+                outbound.allow_loopback(),
+                outbound.allow_private(scheme),
+            )
+            .map_err(DialError::OutboundBlocked)?;
+            vec![SocketAddr::new(ip, endpoint.port)]
+        } else {
+            let resolved: Vec<SocketAddr> = lookup_host((endpoint.host.as_str(), endpoint.port))
+                .await
+                .map_err(DialError::Lookup)?
+                .collect();
+            if resolved.is_empty() {
+                return Err(DialError::Lookup(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no address found",
+                )));
+            }
+            for addr in &resolved {
+                check_ip(
+                    &host,
+                    addr.ip(),
+                    outbound.allow_loopback(),
+                    outbound.allow_private(scheme),
+                )
+                .map_err(DialError::OutboundBlocked)?;
+            }
+            resolved
+        }
+    } else {
+        match lookup_host((endpoint.host.as_str(), endpoint.port)).await {
+            Ok(iter) => {
+                let resolved: Vec<SocketAddr> = iter.collect();
+                if resolved.is_empty() {
+                    outbound
+                        .check_url(url, None)
+                        .map_err(DialError::OutboundBlocked)?;
+                    return Err(DialError::Lookup(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "no address found",
+                    )));
+                }
+                let ips: Vec<IpAddr> = resolved.iter().map(SocketAddr::ip).collect();
+                outbound
+                    .check_url(url, Some(&ips))
+                    .map_err(DialError::OutboundBlocked)?;
+                for ip in &ips {
+                    check_ip(
+                        &host,
+                        *ip,
+                        outbound.allow_loopback(),
+                        outbound.allow_private(scheme),
+                    )
+                    .map_err(DialError::OutboundBlocked)?;
+                }
+                resolved
+            }
+            Err(error) => {
+                outbound
+                    .check_url(url, None)
+                    .map_err(DialError::OutboundBlocked)?;
+                return Err(DialError::Lookup(error));
+            }
+        }
+    };
+    connect_addresses(endpoint, &addresses, tls).await
+}
+
+async fn connect_addresses(
+    endpoint: &Endpoint,
+    addresses: &[SocketAddr],
+    tls: &Arc<ClientConfig>,
+) -> Result<HubStream, DialError> {
+    let tcp = TcpStream::connect(addresses)
         .await
         .map_err(DialError::Connect)?;
     let _ = tcp.set_nodelay(true);

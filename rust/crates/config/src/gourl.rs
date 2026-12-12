@@ -11,7 +11,7 @@ use std::net::Ipv6Addr;
 
 /// The parts of Go's `url.URL` read here.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct GoUrl {
+pub struct GoUrl {
     /// Lower case.
     pub scheme: String,
     pub opaque: String,
@@ -179,7 +179,7 @@ fn valid_userinfo(s: &str) -> bool {
 }
 
 /// Go's `url.Parse`.
-pub(crate) fn parse(raw: &str) -> Option<GoUrl> {
+pub fn parse(raw: &str) -> Option<GoUrl> {
     let (raw, fragment) = raw.split_once('#').unwrap_or((raw, ""));
     let url = parse_without_fragment(raw)?;
     if !fragment.is_empty() {
