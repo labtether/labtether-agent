@@ -75,6 +75,17 @@ class CIResultTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     GATE.validate(jobs)
 
+    def test_split_cross_build_jobs_are_both_gated(self):
+        self.assertEqual(GATE.CONDITIONAL.get("cross-build"), "agent_cross_platform")
+        self.assertEqual(GATE.CONDITIONAL.get("cross-build-windows-amd64"), "agent_cross_platform")
+        self.assertEqual(GATE.CONDITIONAL.get("windows-tests"), "agent_cross_platform")
+        for failing in ("cross-build", "cross-build-windows-amd64"):
+            with self.subTest(failing=failing):
+                jobs = results(True)
+                jobs[failing]["result"] = "failure"
+                with self.assertRaises(ValueError):
+                    GATE.validate(jobs)
+
 
 if __name__ == "__main__":
     unittest.main()
