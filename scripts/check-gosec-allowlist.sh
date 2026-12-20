@@ -3,9 +3,15 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ALLOWLIST_FILE="${ROOT_DIR}/security/gosec_allowlist.tsv"
+MATCHER_SRC="${ROOT_DIR}/scripts/ci/gosec-match/main.go"
 
 if [[ ! -f "${ALLOWLIST_FILE}" ]]; then
   echo "missing allowlist: ${ALLOWLIST_FILE}" >&2
+  exit 1
+fi
+
+if [[ ! -f "${MATCHER_SRC}" ]]; then
+  echo "missing gosec matcher: ${MATCHER_SRC}" >&2
   exit 1
 fi
 
@@ -18,13 +24,12 @@ fi
 
 tmp_json="$(mktemp)"
 tmp_err="$(mktemp)"
-tmp_current="$(mktemp)"
-tmp_allowlisted="$(mktemp)"
 tmp_expected="$(mktemp)"
 tmp_analysed="$(mktemp)"
+tmp_matcher="$(mktemp)"
 cleanup() {
-  rm -f "${tmp_json}" "${tmp_err}" "${tmp_current}" "${tmp_allowlisted}" \
-    "${tmp_expected}" "${tmp_analysed}"
+  rm -f "${tmp_json}" "${tmp_err}" "${tmp_expected}" "${tmp_analysed}" \
+    "${tmp_matcher}"
 }
 trap cleanup EXIT
 
@@ -68,31 +73,6 @@ if [[ ! -s "${tmp_expected}" || -n "${not_analysed}" ]]; then
 fi
 package_count="$(wc -l <"${tmp_expected}" | tr -d '[:space:]')"
 
-jq -r --arg prefix "${ROOT_DIR}/" '
-  .Issues[]? | [.rule_id, (.file | sub("^" + $prefix; "")), (.line | tostring)] | @tsv
-' "${tmp_json}" | LC_ALL=C sort -u >"${tmp_current}"
-
-awk -F '\t' '
-  BEGIN { OFS = "\t" }
-  /^#/ { next }
-  NF < 4 { next }
-  { print $1, $2, $3 }
-' "${ALLOWLIST_FILE}" | LC_ALL=C sort -u >"${tmp_allowlisted}"
-
-unapproved="$(comm -23 "${tmp_current}" "${tmp_allowlisted}" || true)"
-stale="$(comm -13 "${tmp_current}" "${tmp_allowlisted}" || true)"
-
-if [[ -n "${unapproved}" ]]; then
-  echo "gosec check failed: unallowlisted findings detected" >&2
-  echo "${unapproved}" >&2
-  exit 1
-fi
-
-if [[ -n "${stale}" ]]; then
-  echo "gosec check failed: stale allowlist entries detected" >&2
-  echo "${stale}" >&2
-  exit 1
-fi
-
-finding_count="$(wc -l <"${tmp_current}" | tr -d '[:space:]')"
+go build -o "${tmp_matcher}" "${MATCHER_SRC}"
+finding_count="$("${tmp_matcher}" --root "${ROOT_DIR}" --json "${tmp_json}" --allowlist "${ALLOWLIST_FILE}")"
 echo "gosec allowlist check passed (${package_count} packages, ${finding_count} reviewed findings)."
