@@ -64,6 +64,7 @@ func newTmuxHarness(t *testing.T) *tmuxHarness {
 		closed:   map[string]string{},
 	}
 	h.manager.tmuxEnv = h.env
+	h.manager.startDir = home
 	t.Cleanup(func() {
 		h.manager.CloseAll()
 		h.tmux("kill-server")
