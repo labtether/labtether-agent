@@ -54,6 +54,7 @@ type TerminalManager struct {
 	pending  map[string]*pendingTerminalStart
 	startPTY func(*exec.Cmd, *pty.Winsize) (*os.File, error)
 	tmuxEnv  []string // added to tmux's environment; tests point it at a private server
+	startDir string   // overrides the session start directory in tests
 }
 
 func NewTerminalManager() *TerminalManager {

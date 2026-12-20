@@ -3,13 +3,11 @@
 //! setup after it saved the Hub's CA, so that CA is trusted from the first
 //! connection. Enrollment once the Hub comes back does the same.
 
-mod common;
-
 use std::time::Duration;
 
-use common::pki::TestPki;
-use common::setup::{Running, TestDir, fast_timing, settings, start, write};
-use common::{Behaviour, EnrollAnswer, Event, Hub, free_address};
+use crate::common::pki::TestPki;
+use crate::common::setup::{Running, TestDir, fast_timing, settings, start, write};
+use crate::common::{Behaviour, EnrollAnswer, Event, Hub, free_address};
 
 const WAIT: Duration = Duration::from_secs(10);
 

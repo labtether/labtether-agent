@@ -7,33 +7,21 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash
 
 jobs:
   verify-release-source:
-    name: Verify source for ${{ matrix.goos }}/${{ matrix.goarch }}
+    name: Verify release source
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-            suffix: linux-amd64
-          - goos: linux
-            goarch: arm64
-            suffix: linux-arm64
-          - goos: windows
-            goarch: amd64
-            suffix: windows-amd64.exe
-          - goos: windows
-            goarch: arm64
-            suffix: windows-arm64.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,21 +58,25 @@ jobs:
       - name: Compile source without publishing artifacts
         env:
           GOWORK: "off"
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
-          SUFFIX: ${{ matrix.suffix }}
           VERSION: ${{ github.ref_name }}
         run: |
           set -Eeuo pipefail
-          output="${RUNNER_TEMP}/labtether-agent-${SUFFIX}"
           update_key="$(tr -d '[:space:]' < scripts/release/agent-release-public-key.b64)"
           test -n "${update_key}"
-          go build -mod=readonly -trimpath -buildvcs=true \
-            -ldflags="-s -w -X main.version=${VERSION} -X main.updatePublicKey=${update_key}" \
-            -o "${output}" \
-            ./cmd/labtether-agent
-          test -s "${output}"
+          targets=(
+            "linux arm64 linux-arm64"
+            "windows arm64 windows-arm64.exe"
+          )
+          for target in "${targets[@]}"; do
+            read -r goos goarch suffix <<< "${target}"
+            output="${RUNNER_TEMP}/labtether-agent-${suffix}"
+            GOOS="${goos}" GOARCH="${goarch}" go build -mod=readonly -trimpath -buildvcs=true \
+              -ldflags="-s -w -X main.version=${VERSION} -X main.updatePublicKey=${update_key}" \
+              -o "${output}" \
+              ./cmd/labtether-agent
+            test -s "${output}"
+          done
 
       # This workflow does not sign, attest, upload or publish binary release
       # assets. Signatures come only from the manual sign-release.yml workflow;

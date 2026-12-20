@@ -3,15 +3,13 @@
 //! and waits until each frame is written, and gets an error when no
 //! connection is open. The producer here is a made-up one the test steers.
 
-mod common;
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc as std_mpsc};
 use std::time::{Duration, Instant};
 
-use common::setup::{TestDir, fast_timing, settings, start_with, write};
-use common::{Event, Hub};
+use crate::common::setup::{TestDir, fast_timing, settings, start_with, write};
+use crate::common::{Event, Hub};
 use labtether_agent_core::outbox::SendError;
 use labtether_agent_core::{Features, HubSender, Stop};
 use labtether_protocol::{DiskListData, DiskListedData, MSG_DISK_LIST, MSG_DISK_LISTED, Message};
@@ -131,7 +129,7 @@ async fn start(
     workers: usize,
     queue: usize,
     features: Features,
-) -> (common::setup::Running, TestDir) {
+) -> (crate::common::setup::Running, TestDir) {
     hub.behaviour().accepted_tokens.insert("agent-token".into());
     let dir = TestDir::new(name);
     write(&dir.path("agent-token"), "agent-token");

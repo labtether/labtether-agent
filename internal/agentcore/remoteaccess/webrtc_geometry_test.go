@@ -1,9 +1,9 @@
 package remoteaccess
 
 import (
-	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -17,7 +17,10 @@ func TestWebRTCScaledCaptureMapsInputBackToRootScreen(t *testing.T) {
 			t.Fatalf("unexpected command %q", name)
 		}
 		got = append([]string(nil), args...)
-		return exec.Command(os.Args[0], "-test.run=^$"), nil
+		if runtime.GOOS == "windows" {
+			return exec.Command("cmd", "/c", "exit", "0"), nil
+		}
+		return exec.Command("true"), nil
 	}
 	// The center of a 1920x1080 encoded frame must hit the center of the
 	// 3840x2160 root screen, even when the browser also scales its video.

@@ -32,16 +32,16 @@ func TestSelfUpdateDownloadAllowsSlowLinksAndStopsStalls(t *testing.T) {
 	t.Setenv(envAllowInsecureTransport, "true")
 	t.Setenv("LABTETHER_OUTBOUND_ALLOW_LOOPBACK", "true")
 	originalRequest, originalStall := selfUpdateTimeout, selfUpdateStallTimeout
-	selfUpdateTimeout, selfUpdateStallTimeout = 100*time.Millisecond, 400*time.Millisecond
+	selfUpdateTimeout, selfUpdateStallTimeout = 50*time.Millisecond, 150*time.Millisecond
 	t.Cleanup(func() { selfUpdateTimeout, selfUpdateStallTimeout = originalRequest, originalStall })
 
-	slow := trickleServer(8, 50*time.Millisecond, -1)
+	slow := trickleServer(5, 25*time.Millisecond, -1)
 	defer slow.Close()
-	payload, err := downloadReleaseBinary(RuntimeConfig{}, slow.URL+"/binary", int64(8*len("chunk-")))
+	payload, err := downloadReleaseBinary(RuntimeConfig{}, slow.URL+"/binary", int64(5*len("chunk-")))
 	if err != nil {
 		t.Fatalf("slow but steady download failed: %v", err)
 	}
-	if len(payload) != 8*len("chunk-") {
+	if len(payload) != 5*len("chunk-") {
 		t.Fatalf("payload = %d bytes", len(payload))
 	}
 

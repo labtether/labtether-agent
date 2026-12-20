@@ -3,14 +3,14 @@
 //! accept every fixture, and each fixture's values written by this crate
 //! give Go's bytes exactly (so the ETag matches Go's for the same state).
 
-mod support;
-
+use crate::support::{
+    FIXTURES, code_problems, codes, compact, contract_dir, fixture, view_from_fixture,
+};
 use labtether_agent_local_api::body;
 use labtether_agent_local_api::gojson;
 use labtether_agent_local_api::gotime::{GoTime, parse_rfc3339};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use support::{FIXTURES, code_problems, codes, compact, contract_dir, fixture, view_from_fixture};
 
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data)

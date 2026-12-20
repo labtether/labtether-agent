@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -123,7 +124,7 @@ func TestComposeTLSChild(t *testing.T) {
 		os.Exit(29)
 	}
 	_, _ = io.WriteString(os.Stdout, "verified compose ok")
-	os.Exit(0)
+	syscall.Exit(0)
 }
 
 func composeTLSChildHook(t *testing.T, output, mode string) **exec.Cmd {

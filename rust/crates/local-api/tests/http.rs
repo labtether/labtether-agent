@@ -3,16 +3,14 @@
 //! `If-None-Match` round trips, Go's mux answers, the API off for a remote
 //! bind without a token, the bind retry, and the limits Go does not have.
 
-mod support;
-
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::support::{exchange, fixture, free_port, get, view_from_fixture};
 use labtether_agent_config::{LocalApiSettings, LocalAuth, Secret};
 use labtether_agent_core::status::StatusView;
 use labtether_agent_local_api::{Limits, Source, run_with};
 use serde_json::Value;
-use support::{exchange, fixture, free_port, get, view_from_fixture};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::watch;

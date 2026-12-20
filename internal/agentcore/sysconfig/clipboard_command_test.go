@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -128,5 +129,5 @@ func TestClipboardCommandHelperProcess(t *testing.T) {
 	default:
 		os.Exit(2)
 	}
-	os.Exit(0)
+	syscall.Exit(0)
 }

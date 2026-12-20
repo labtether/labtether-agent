@@ -12,6 +12,7 @@
     }
   },
   "high_risk_patterns": [
+    ".dockerignore",
     ".github/workflows/**",
     "Dockerfile",
     "cmd/**",
@@ -34,12 +35,22 @@
       ]
     },
     {
+      "id": "container-image",
+      "reason": "Dockerfile and build-context changes require the installed Linux container contract",
+      "patterns": [
+        ".dockerignore",
+        "Dockerfile"
+      ],
+      "contracts": [
+        "agent-installed-container"
+      ]
+    },
+    {
       "id": "packaging-signing",
-      "reason": "Container, release, packaging, or signing changes require cross-platform and installed checks",
+      "reason": "Release, packaging, or signing changes require cross-platform and installed checks",
       "patterns": [
         ".github/workflows/container-release.yml",
         ".github/workflows/release.yml",
-        "Dockerfile",
         "scripts/release/**"
       ],
       "contracts": [

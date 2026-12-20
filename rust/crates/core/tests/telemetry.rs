@@ -3,12 +3,10 @@
 //! so each test runs in seconds; the samples are real readings of the test
 //! machine.
 
-mod common;
-
 use std::time::Duration;
 
-use common::setup::{TestDir, fast_timing, settings, start, write};
-use common::{Event, Hub};
+use crate::common::setup::{TestDir, fast_timing, settings, start, write};
+use crate::common::{Event, Hub};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 

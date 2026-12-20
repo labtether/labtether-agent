@@ -6,6 +6,14 @@ on:
 
 permissions: {}
 
+# Run one container release at a time so the latest tag moves in order.
+concurrency:
+  group: container-release
+  cancel-in-progress: false
+
+env:
+  DOCKER_BUILD_RECORD_UPLOAD: 'false'
+
 defaults:
   run:
     shell: bash
@@ -14,20 +22,19 @@ defaults:
 # lane. It publishes only the GHCR image, uses only GitHub's ephemeral token,
 # and never receives the local Ed25519 release-signing key.
 jobs:
-  publish-container-image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  build-amd64:
+    name: Build linux/amd64 image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
-      artifact-metadata: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Validate exact stable tag
         env:
           VERSION: ${{ github.ref_name }}
-          EXPECTED_COMMIT: ${{ github.sha }}
         run: |
           set -Eeuo pipefail
           if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -61,25 +68,161 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Build and push agent image
+      - name: Build and push linux/amd64 digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile
-          push: true
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           build-args: |
             VERSION=${{ github.ref_name }}
-          tags: |
-            ghcr.io/labtether/labtether-agent:${{ github.ref_name }}
-            ghcr.io/labtether/labtether-agent:latest
+          outputs: type=image,name=ghcr.io/labtether/labtether-agent,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=agent-container-amd64
+          cache-to: type=gha,mode=max,scope=agent-container-amd64
           provenance: mode=max
           sbom: true
+
+  build-arm64:
+    name: Build linux/arm64 image
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - name: Validate exact stable tag
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -Eeuo pipefail
+          if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::container release tag must use strict vX.Y.Z form"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify tag event source
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$(git rev-parse HEAD)" != "${EXPECTED_COMMIT}" ]]; then
+            echo "::error::checked-out source does not match the tag event commit"
+            exit 1
+          fi
+          if [[ -n "$(git status --porcelain=v1 --untracked-files=all)" ]]; then
+            echo "::error::container source checkout is not clean"
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and push linux/arm64 digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/arm64
+          build-args: |
+            VERSION=${{ github.ref_name }}
+          outputs: type=image,name=ghcr.io/labtether/labtether-agent,push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=agent-container-arm64
+          cache-to: type=gha,mode=max,scope=agent-container-arm64
+          provenance: mode=max
+          sbom: true
+
+  merge:
+    name: Publish multi-arch index and provenance
+    needs: [build-amd64, build-arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Only the highest vX.Y.Z tag moves latest, so a patch for an older line
+      # never takes it from a newer release.
+      - name: Decide whether this release becomes latest
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          set -Eeuo pipefail
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          move_latest=false
+          if [[ "${RELEASE_VERSION}" =~ ${semver} ]]; then
+            highest="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/v" --jq '.[].ref' \
+              | sed 's|^refs/tags/||' | { grep -E "${semver}" || true; } | sort -V | tail -n 1)"
+            if [[ "${highest}" == "${RELEASE_VERSION}" ]]; then
+              move_latest=true
+            fi
+          fi
+          tags="ghcr.io/labtether/labtether-agent:${RELEASE_VERSION}"
+          if [[ "${move_latest}" == true ]]; then
+            tags+=$'\n'"ghcr.io/labtether/labtether-agent:latest"
+          fi
+          echo "move_latest=${move_latest}" >> "${GITHUB_OUTPUT}"
+          printf 'tags<<TAGS_EOF\n%s\nTAGS_EOF\n' "${tags}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create and push manifest list
+        id: index
+        env:
+          AMD64_DIGEST: ${{ needs.build-amd64.outputs.digest }}
+          ARM64_DIGEST: ${{ needs.build-arm64.outputs.digest }}
+          TAGS: ${{ steps.latest.outputs.tags }}
+        run: |
+          set -Eeuo pipefail
+          image="ghcr.io/labtether/labtether-agent"
+          for digest in "${AMD64_DIGEST}" "${ARM64_DIGEST}"; do
+            if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::unexpected platform image digest: ${digest}"
+              exit 1
+            fi
+          done
+          tag_args=()
+          while IFS= read -r tag; do
+            [[ -n "${tag}" ]] && tag_args+=(-t "${tag}")
+          done <<< "${TAGS}"
+          meta="${RUNNER_TEMP}/imagetools-metadata.json"
+          docker buildx imagetools create "${tag_args[@]}" \
+            --metadata-file "${meta}" \
+            "${image}@${AMD64_DIGEST}" \
+            "${image}@${ARM64_DIGEST}"
+          digest="$(jq -r '.["containerimage.descriptor"].digest // empty' "${meta}")"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::unexpected merged image digest: ${digest}"
+            exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
 
       - name: Attest pushed image provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ghcr.io/labtether/labtether-agent
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.index.outputs.digest }}
           push-to-registry: true

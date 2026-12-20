@@ -6,8 +6,6 @@
 //! services, packages, logs, terminal) is registered or advertised on macOS,
 //! so the Hub offers it and the request fails or times out in the sandbox.
 
-#![cfg(target_os = "macos")]
-
 use labtether_agent_capabilities::all;
 use labtether_agent_config::{Environment, HostFacts, load};
 

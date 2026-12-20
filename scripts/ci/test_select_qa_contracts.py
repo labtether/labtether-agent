@@ -37,6 +37,10 @@ class QAContractSelectorTests(unittest.TestCase):
         self.assertIn("agent-cross-platform", selected)
         self.assertIn("agent-installed-container", selected)
 
+    def test_dockerfile_selects_only_installed_container(self):
+        selected, _ = SELECTOR.select(MANIFEST, ["Dockerfile"], False)
+        self.assertEqual(selected, ["agent-installed-container"])
+
     def test_low_risk_documentation_change_selects_nothing(self):
         selected, _ = SELECTOR.select(MANIFEST, ["docs/operator-guide.md"], False)
         self.assertEqual(selected, [])

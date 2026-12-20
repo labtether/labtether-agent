@@ -10,7 +10,7 @@ import (
 	"github.com/labtether/labtether-agent/internal/securityruntime"
 )
 
-const remoteCommandOutputDrainTimeout = time.Second
+var remoteCommandOutputDrainTimeout = time.Second
 
 // A successful direct child can leave a descendant holding its output pipes.
 // Bound the drain after child exit or cancellation so the handler always gives

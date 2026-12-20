@@ -87,7 +87,10 @@ func (tm *TerminalManager) startTerminal(transport MessageSender, req protocol.T
 	}
 
 	// Determine command to run: tmux session or plain shell.
-	startDir := terminalStartDir()
+	startDir := tm.startDir
+	if startDir == "" {
+		startDir = terminalStartDir()
+	}
 	tmuxAttached := false
 	attachedTmuxPath := ""
 	var cmd *exec.Cmd

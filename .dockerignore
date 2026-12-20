@@ -1,0 +1,9 @@
+.git/
+rust/
+docs/
+.github/
+scripts/ci/
+/labtether-agent
+*.md
+**/*_test.go
+!scripts/release/agent-release-public-key.b64

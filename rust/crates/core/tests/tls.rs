@@ -8,13 +8,11 @@
 //!   accepted as "skip"; the CA wins and verification stays on (Go logs
 //!   "configured TLS CA takes priority").
 
-mod common;
-
 use std::time::Duration;
 
-use common::pki::TestPki;
-use common::setup::{TestDir, fast_timing, settings, start, write};
-use common::{EnrollAnswer, Event, Hub};
+use crate::common::pki::TestPki;
+use crate::common::setup::{TestDir, fast_timing, settings, start, write};
+use crate::common::{EnrollAnswer, Event, Hub};
 use labtether_agent_core::StartError;
 use labtether_agent_core::tls::TlsError;
 

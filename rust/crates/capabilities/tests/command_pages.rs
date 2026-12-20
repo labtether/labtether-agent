@@ -5,8 +5,6 @@
 //! starts, the child gets the cleaned environment and Go's arguments, and
 //! each way a command can end gives Go's reply.
 
-#![cfg(target_os = "linux")]
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

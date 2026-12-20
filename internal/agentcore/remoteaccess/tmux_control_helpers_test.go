@@ -53,19 +53,18 @@ func newTmuxHarness(t *testing.T) *tmuxHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The shell starts in the home folder; keep that inside the test.
-	t.Setenv("HOME", home)
 	h := &tmuxHarness{
 		t:        t,
 		tmuxPath: tmuxPath,
 		home:     home,
-		env:      []string{"TMUX_TMPDIR=" + sockDir, "SHELL=/bin/sh", "ENV=", "PS1=ready$ "},
+		env:      []string{"HOME=" + home, "TMUX_TMPDIR=" + sockDir, "SHELL=/bin/sh", "ENV=", "PS1=ready$ "},
 		manager:  NewTerminalManager(),
 		output:   map[string][]byte{},
 		started:  map[string]bool{},
 		closed:   map[string]string{},
 	}
 	h.manager.tmuxEnv = h.env
+	h.manager.startDir = home
 	t.Cleanup(func() {
 		h.manager.CloseAll()
 		h.tmux("kill-server")
@@ -101,7 +100,7 @@ func (h *tmuxHarness) Send(msg protocol.Message) error {
 // tmux runs a tmux command on the private server.
 func (h *tmuxHarness) tmux(args ...string) string {
 	cmd := exec.Command(h.tmuxPath, args...)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + h.home, "TERM=xterm-256color"}, h.env...)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "TERM=xterm-256color"}, h.env...)
 	out, _ := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out))
 }

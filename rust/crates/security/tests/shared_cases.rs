@@ -2,13 +2,9 @@
 //! its own tests read. A case that passes in Go and fails here (or the other
 //! way round) means the two agents treat a command differently.
 
-#![cfg(target_os = "linux")]
-
-mod cases;
-
 use std::collections::BTreeMap;
 
-use cases::{CasePaths, assert_none, load, mismatch, policy};
+use crate::cases::{CasePaths, assert_none, load, mismatch, policy};
 use labtether_agent_config::Environment;
 use labtether_agent_security::{is_allowed_child_env_key, parse_command_line, sanitized_child_env};
 use serde::Deserialize;

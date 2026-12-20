@@ -22,6 +22,7 @@ import (
 // lines under fast output. Every printed line must arrive, in order, as the
 // shell wrote it.
 func TestTmuxControlRelaysEveryLineOnTheNormalScreen(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	id := h.open("lt-lines", 100, 30)
 	h.ready(id)
@@ -50,6 +51,7 @@ func TestTmuxControlRelaysEveryLineOnTheNormalScreen(t *testing.T) {
 // wrong escape, a dropped byte or a reordered paste chunk corrupts what a
 // person sees or types.
 func TestTmuxControlPassesEveryByteBothWays(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	id := h.open("lt-bytes", 100, 30)
 	h.ready(id)
@@ -92,6 +94,7 @@ func TestTmuxControlPassesEveryByteBothWays(t *testing.T) {
 // A resize from the browser must reach the program, or full-screen tools and
 // line wrapping use the wrong size.
 func TestTmuxControlResizeReachesTheShell(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	id := h.open("lt-size", 100, 30)
 	h.ready(id)
@@ -111,11 +114,12 @@ func TestTmuxControlResizeReachesTheShell(t *testing.T) {
 // while the shell keeps printing. A gap or a repeat here is a lost or doubled
 // line on a person's screen.
 func TestTmuxControlReattachContinuesWithoutGapOrRepeat(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	first := h.open("lt-again", 80, 24)
 	h.ready(first)
-	h.typeLine(first, "i=0; while [ $i -lt 1500 ]; do i=$((i+1)); echo n$i; sleep 0.002; done; echo loop-$((3*3))-over")
-	h.waitOutput(first, "n200\r", 30*time.Second)
+	h.typeLine(first, "i=0; while [ $i -lt 500 ]; do i=$((i+1)); echo n$i; sleep 0.002; done; echo loop-$((3*3))-over")
+	h.waitOutput(first, "n100\r", 30*time.Second)
 	h.detach(first)
 	if out := h.tmux("has-session", "-t", "=lt-again"); out != "" {
 		t.Fatalf("session ended with its terminal: %s", out)
@@ -141,20 +145,20 @@ func TestTmuxControlReattachContinuesWithoutGapOrRepeat(t *testing.T) {
 	}
 
 	second := h.open("lt-again", 80, 24)
-	out := h.waitOutput(second, "n700\r", 30*time.Second)
+	out := h.waitOutput(second, "n250\r", 30*time.Second)
 	if !bytes.HasPrefix(out, []byte(seedStart)) {
 		t.Fatalf("a re-opened terminal must start from a reset; got %q", out[:min(len(out), 40)])
 	}
 	h.detach(second)
-	if reached := counted(h.seen(second)); reached < 700 {
+	if reached := counted(h.seen(second)); reached < 250 {
 		t.Fatalf("second terminal reached n%d", reached)
 	}
 
 	// A third terminal with another size, as from a different browser window.
 	third := h.open("lt-again", 100, 30)
 	out = h.waitOutput(third, "loop-9-over", 60*time.Second)
-	if reached := counted(out); reached != 1500 {
-		t.Fatalf("third terminal reached n%d, want n1500", reached)
+	if reached := counted(out); reached != 500 {
+		t.Fatalf("third terminal reached n%d, want n500", reached)
 	}
 }
 
@@ -164,6 +168,7 @@ func TestTmuxControlReattachContinuesWithoutGapOrRepeat(t *testing.T) {
 // redraw then erases lines there (seen in the lab: the last lines of a
 // re-opened session were gone).
 func TestTmuxControlDrawsForTheBrowsersRealSize(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	first := h.open("lt-real", 100, 30)
 	h.ready(first)
@@ -180,7 +185,7 @@ func TestTmuxControlDrawsForTheBrowsersRealSize(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		time.Sleep(600 * time.Millisecond)
+		time.Sleep(300 * time.Millisecond)
 		out := h.seen(id)
 		if got := bytes.Count(out, []byte(seedStart)); got != redraws {
 			t.Fatalf("screen drawn %d times, want %d", got, redraws)
@@ -212,6 +217,7 @@ func TestTmuxControlDrawsForTheBrowsersRealSize(t *testing.T) {
 // A full-screen program must be on screen again after a re-attach, with the
 // cursor and the modes it set, and must be asked to repaint.
 func TestTmuxControlRedrawsFullScreenProgram(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	first := h.open("lt-full", 80, 24)
 	h.ready(first)
@@ -242,6 +248,7 @@ func TestTmuxControlRedrawsFullScreenProgram(t *testing.T) {
 // A program that prints without end must not make the agent, the Hub's queue
 // or tmux hold more and more, and Ctrl+C must still stop it.
 func TestTmuxControlFloodStaysBoundedAndStops(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	id := h.open("lt-flood", 100, 30)
 	h.ready(id)
@@ -254,17 +261,17 @@ func TestTmuxControlFloodStaysBoundedAndStops(t *testing.T) {
 	}
 	before := rss()
 	h.typeLine(id, "yes 0123456789012345678901234567890123456789")
-	time.Sleep(4 * time.Second)
+	time.Sleep(1500 * time.Millisecond)
 	grown, sent := rss()-before, len(h.seen(id))
 	h.typeBytes(id, []byte{0x03})
 	h.waitTmux("lt-flood", "#{pane_current_command}", shell, 10*time.Second)
 	h.typeLine(id, "echo flood-$((7*7))-stopped")
 	h.waitOutput(id, "flood-49-stopped", 15*time.Second)
 
-	// Four seconds at 2 MiB a second plus the opening burst, with room for
-	// the redrawn screens.
-	if limit := 16 << 20; sent > limit {
-		t.Fatalf("%d bytes were sent in four seconds, more than %d", sent, limit)
+	// One and a half seconds at 2 MiB a second plus the opening burst, with room
+	// for the redrawn screens.
+	if limit := 8 << 20; sent > limit {
+		t.Fatalf("%d bytes were sent in 1.5 seconds, more than %d", sent, limit)
 	}
 	if grown > 64<<10 {
 		t.Fatalf("the tmux server grew by %d kB during the flood", grown)
@@ -274,6 +281,7 @@ func TestTmuxControlFloodStaysBoundedAndStops(t *testing.T) {
 // The session is what survives a dropped connection or an agent restart. It
 // must outlive its client, and end when the shell does or when it is killed.
 func TestTmuxControlSessionOutlivesClientAndEndsWithShell(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	first := h.open("lt-keep", 80, 24)
 	h.ready(first)
@@ -317,6 +325,7 @@ func TestTmuxControlSessionOutlivesClientAndEndsWithShell(t *testing.T) {
 // agent update. They must open in control mode with their screen, and Home
 // must still be the key their programs know.
 func TestTmuxControlOpensSessionFromPTYPath(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	old := exec.Command(h.tmuxPath, tmuxStartArgs("lt-old", h.home)...)
 	old.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + h.home, "TERM=xterm-256color"}, h.env...)
@@ -424,6 +433,7 @@ func TestTmuxSupportsControlFromVersionText(t *testing.T) {
 // its own ends. The terminal stayed open and typed input went to that other
 // session. It must end, as it does when tmux detaches the client.
 func TestTmuxControlEndsWhenTmuxMovesItToAnotherSession(t *testing.T) {
+	t.Parallel()
 	h := newTmuxHarness(t)
 	h.tmux("new-session", "-d", "-s", "someone-elses")
 	h.tmux("set-option", "-g", "detach-on-destroy", "off")

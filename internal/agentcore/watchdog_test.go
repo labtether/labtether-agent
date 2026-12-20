@@ -17,13 +17,13 @@ func TestWatchdog_DetectsStuck(t *testing.T) {
 	defer log.SetOutput(os.Stderr)
 
 	var counter atomic.Int64
-	var exitCode atomic.Int32
+	exited := make(chan int, 1)
 
 	cfg := WatchdogConfig{
 		HeartbeatCounter: &counter,
-		CheckInterval:    100 * time.Millisecond,
-		StuckThreshold:   300 * time.Millisecond,
-		ExitFunc:         func(code int) { exitCode.Store(int32(code)) },
+		CheckInterval:    10 * time.Millisecond,
+		StuckThreshold:   30 * time.Millisecond,
+		ExitFunc:         func(code int) { exited <- code },
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -32,10 +32,13 @@ func TestWatchdog_DetectsStuck(t *testing.T) {
 	go RunWatchdog(ctx, cfg)
 
 	// Don't bump the counter — watchdog should detect stuck.
-	time.Sleep(time.Second)
-
-	if exitCode.Load() != 11 {
-		t.Fatalf("expected exit code 11, got %d", exitCode.Load())
+	select {
+	case code := <-exited:
+		if code != 11 {
+			t.Fatalf("expected exit code 11, got %d", code)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for watchdog stuck exit")
 	}
 	if !strings.Contains(buf.String(), "stuck") {
 		t.Errorf("expected 'stuck' in log, got: %s", buf.String())
@@ -48,19 +51,19 @@ func TestWatchdog_HealthyDoesNotExit(t *testing.T) {
 
 	cfg := WatchdogConfig{
 		HeartbeatCounter: &counter,
-		CheckInterval:    50 * time.Millisecond,
-		StuckThreshold:   500 * time.Millisecond,
+		CheckInterval:    10 * time.Millisecond,
+		StuckThreshold:   100 * time.Millisecond,
 		ExitFunc:         func(code int) { exitCode.Store(int32(code)) },
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 	defer cancel()
 
 	// Bump counter periodically.
 	go func() {
 		for ctx.Err() == nil {
 			counter.Add(1)
-			time.Sleep(30 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 		}
 	}()
 
@@ -79,13 +82,13 @@ func TestWatchdog_LongHeartbeatIntervalDoesNotExit(t *testing.T) {
 
 	cfg := WatchdogConfig{
 		HeartbeatCounter:  &counter,
-		HeartbeatInterval: func() time.Duration { return 300 * time.Millisecond },
-		CheckInterval:     50 * time.Millisecond,
-		StuckThreshold:    100 * time.Millisecond,
+		HeartbeatInterval: func() time.Duration { return 60 * time.Millisecond },
+		CheckInterval:     10 * time.Millisecond,
+		StuckThreshold:    20 * time.Millisecond,
 		ExitFunc:          func(code int) { exitCode.Store(int32(code)) },
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	RunWatchdog(ctx, cfg)
 
