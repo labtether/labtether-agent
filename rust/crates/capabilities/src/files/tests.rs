@@ -328,8 +328,16 @@ fn upload_commits_atomically_and_cleans_aborted_expired_and_leftover_temps() {
     };
     fm.write_chunk(idle, || false).unwrap();
     assert!(fm.has_pending_write("idle-1"));
-    std::thread::sleep(Duration::from_millis(120));
-    assert!(!fm.has_pending_write("idle-1"));
+    let table = fm.inner.uploads.lock().unwrap_or_else(|e| e.into_inner());
+    let (table, _) = fm
+        .inner
+        .uploads_changed
+        .wait_timeout_while(table, Duration::from_secs(2), |t| {
+            t.writers.contains_key("idle-1")
+        })
+        .unwrap_or_else(|e| e.into_inner());
+    assert!(!table.writers.contains_key("idle-1"));
+    drop(table);
 
     // Startup leftover removal deletes recorded regular temp file and its record.
     let id = "0123456789abcdef0123456789abcdef";

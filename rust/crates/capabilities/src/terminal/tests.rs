@@ -428,7 +428,7 @@ fn tmux_control_mode_persists_across_detach_and_kills_cleanly() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && !sink.collect_output("tm-1").contains("LT_TMUX_PERSIST_OK") {
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(10));
     }
     assert!(
         sink.collect_output("tm-1").contains("LT_TMUX_PERSIST_OK"),

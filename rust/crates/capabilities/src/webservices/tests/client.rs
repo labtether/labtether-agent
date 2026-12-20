@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use rcgen::{CertificateParams, KeyPair};
@@ -32,6 +32,7 @@ fn text(reply: &str) -> Option<Vec<u8>> {
 struct StandIn {
     port: u16,
     heads: Arc<Mutex<Vec<Vec<String>>>>,
+    done: Arc<(Mutex<bool>, Condvar)>,
 }
 
 fn read_head(reader: &mut impl BufRead) -> Vec<String> {
@@ -51,17 +52,27 @@ impl StandIn {
         let port = listener.local_addr().unwrap().port();
         let heads = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&heads);
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
+        let stop = Arc::clone(&done);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (kept, tls) = (Arc::clone(&kept), tls.clone());
-                std::thread::spawn(move || serve(stream, answer, tls, &kept));
+                let (kept, tls, stop) = (Arc::clone(&kept), tls.clone(), Arc::clone(&stop));
+                std::thread::spawn(move || serve(stream, answer, tls, &kept, &stop));
             }
         });
-        Self { port, heads }
+        Self { port, heads, done }
     }
 
     fn heads(&self) -> Vec<Vec<String>> {
         self.heads.lock().unwrap().clone()
+    }
+}
+
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.done;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        cvar.notify_all();
     }
 }
 
@@ -70,6 +81,7 @@ fn serve(
     answer: Answer,
     tls: Option<Arc<ServerConfig>>,
     kept: &Mutex<Vec<Vec<String>>>,
+    done: &(Mutex<bool>, Condvar),
 ) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let respond = |io: &mut dyn ReadWrite| {
@@ -82,7 +94,9 @@ fn serve(
         if let Some(reply) = answer(&head) {
             let _ = io.write_all(&reply);
             let _ = io.flush();
-            std::thread::sleep(Duration::from_secs(3));
+            let (lock, cvar) = done;
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = cvar.wait_timeout_while(guard, Duration::from_secs(5), |stopped| !*stopped);
         }
     };
     match tls {

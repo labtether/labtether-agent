@@ -102,13 +102,16 @@ fn a_wait_ends_when_the_agent_stops() {
     let stop = Stop::new();
     let waker = std::sync::Arc::clone(&triggers);
     let _hook = stop.on_stop(move || waker.wake());
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (done, ended) = std::sync::mpsc::channel();
     let (waiter, stopping) = (std::sync::Arc::clone(&triggers), stop.clone());
     // The wait runs on its own thread so a fault fails the test, not hangs it.
     std::thread::spawn(move || {
+        let _ = started_tx.send(());
         let _ = done.send(matches!(waiter.wait(None, &stopping), Woken::Stopped));
     });
-    std::thread::sleep(Duration::from_millis(100));
+    assert!(started_rx.recv_timeout(Duration::from_secs(2)).is_ok());
+    std::thread::sleep(Duration::from_millis(10));
     stop.stop();
     let stopped = ended.recv_timeout(Duration::from_secs(5));
     assert_eq!(stopped, Ok(true), "the wait did not end with the stop");

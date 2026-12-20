@@ -135,10 +135,9 @@ async fn send_queue_stays_bounded_when_the_socket_stalls() {
     let addr = listener.local_addr().unwrap();
     let hub = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
-        let socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
-        // Hold the socket and never read from it.
-        tokio::time::sleep(Duration::from_secs(30)).await;
-        drop(socket);
+        let _socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        // Hold the socket and never read from it until the task is aborted.
+        std::future::pending::<()>().await;
     });
     let tcp = TcpStream::connect(addr).await.unwrap();
     let url = format!("ws://{addr}/ws/agent");

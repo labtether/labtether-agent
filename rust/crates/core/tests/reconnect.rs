@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::common::setup::{TestDir, fast_timing, settings, start, write};
 use crate::common::{Event, Hub};
+use labtether_agent_core::Timing;
 use tokio::time::Instant;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -23,14 +24,18 @@ async fn dropped_connection_reconnects() {
     let mut hub = Hub::start(None).await;
     hub.behaviour().accepted_tokens.insert("agent-token".into());
     let dir = agent_dir("drop", "agent-token");
-    let running = start(settings(&dir, &hub.ws_url(), &[]), fast_timing())
+    let timing = Timing {
+        min_stable_session: Duration::from_millis(100),
+        ..fast_timing()
+    };
+    let running = start(settings(&dir, &hub.ws_url(), &[]), timing)
         .await
         .unwrap();
     hub.wait_connected(WAIT).await;
     hub.wait_message("heartbeat", WAIT).await;
-    // Longer than min_stable_session (1 s in the test timing), so the drop
-    // ends a stable session and the backoff starts from the base again.
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // Longer than min_stable_session (100 ms here), so the drop ends a
+    // stable session and the backoff starts from the base again.
+    tokio::time::sleep(Duration::from_millis(150)).await;
 
     hub.drop_connections();
     hub.wait_for(WAIT, |e| matches!(e, Event::Closed { .. }).then_some(()))
