@@ -221,11 +221,27 @@ jobs:
         run: gitleaks dir . --no-banner --redact --timeout 300
 
   cross-build:
-    name: Cross-build (linux/amd64, linux/arm64, darwin/arm64, windows/amd64, windows/arm64)
+    name: cross-build (${{ matrix.goos }}, ${{ matrix.goarch }})
     needs: qa-select
     if: needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_cross_platform == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            compile_tests: true
+          - goos: linux
+            goarch: arm64
+            compile_tests: false
+          - goos: darwin
+            goarch: arm64
+            compile_tests: true
+          - goos: windows
+            goarch: arm64
+            compile_tests: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -233,66 +249,53 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.27.3'
-      - name: Compile cross-platform source and tests
+      - name: Compile target binary and tests
         env:
           CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          COMPILE_TESTS: ${{ matrix.compile_tests }}
         run: |
           set -euo pipefail
-          targets=(
-            "linux amd64"
-            "darwin arm64"
-            "windows amd64"
-          )
-          for target in "${targets[@]}"; do
-            read -r goos goarch <<< "${target}"
-            echo "::group::Compile ${goos}/${goarch}"
-            GOOS="${goos}" GOARCH="${goarch}" go build -trimpath \
-              -o "/tmp/labtether-agent-${goos}-${goarch}" ./cmd/labtether-agent
-            test_dir="/tmp/labtether-agent-test-binaries/${goos}-${goarch}"
+          go build -trimpath \
+            -o "/tmp/labtether-agent-${GOOS}-${GOARCH}" ./cmd/labtether-agent
+          if [[ "${COMPILE_TESTS}" == "true" ]]; then
+            test_dir="/tmp/labtether-agent-test-binaries/${GOOS}-${GOARCH}"
             mkdir -p "${test_dir}"
-            GOOS="${goos}" GOARCH="${goarch}" go test -c -o "${test_dir}/" ./...
-            echo "::endgroup::"
-          done
-          for target in "linux arm64" "windows arm64"; do
-            read -r goos goarch <<< "${target}"
-            echo "::group::Compile ${goos}/${goarch} binary"
-            GOOS="${goos}" GOARCH="${goarch}" go build -trimpath \
-              -o "/tmp/labtether-agent-${goos}-${goarch}" ./cmd/labtether-agent
-            echo "::endgroup::"
-          done
-      - name: Stage Windows test binaries and testdata
+            go test -c -o "${test_dir}/" ./...
+          fi
+
+  cross-build-windows-amd64:
+    name: cross-build (windows, amd64)
+    needs: qa-select
+    if: needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_cross_platform == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.3'
+      - name: Compile windows/amd64 binary and tests
         env:
           CGO_ENABLED: '0'
           GOOS: windows
           GOARCH: amd64
         run: |
           set -euo pipefail
-          src_dir="/tmp/labtether-agent-test-binaries/windows-amd64"
-          stage="${RUNNER_TEMP}/windows-test-stage"
-          mkdir -p "${stage}/bin" "${stage}/work"
-          : > "${stage}/manifest.tsv"
-          module="github.com/labtether/labtether-agent/"
-          declare -A seen=()
-          while IFS= read -r pkg; do
-            [[ -n "${pkg}" ]] || continue
-            rel="${pkg#"${module}"}"
-            src_name="${rel##*/}.test.exe"
-            src="${src_dir}/${src_name}"
-            if [[ -n "${seen[${src_name}]:-}" ]]; then
-              echo "::error::Duplicate test binary ${src_name} for ${seen[${src_name}]} and ${rel}"
-              exit 1
-            fi
-            seen["${src_name}"]="${rel}"
-            test -f "${src}" || { echo "::error::Missing ${src} for ${pkg}"; exit 1; }
-            name="$(tr '/' '_' <<< "${rel}").test.exe"
-            cp "${src}" "${stage}/bin/${name}"
-            mkdir -p "${stage}/work/${rel}"
-            if [[ -d "${rel}/testdata" ]]; then
-              cp -R "${rel}/testdata" "${stage}/work/${rel}/testdata"
-            fi
-            printf '%s\tbin/%s\twork/%s\n' "${rel}" "${name}" "${rel}" >> "${stage}/manifest.tsv"
-          done < <(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./cmd/labtether-agent ./internal/agentcore/... ./internal/agentplatform/...)
-          test -s "${stage}/manifest.tsv"
+          go build -trimpath \
+            -o "/tmp/labtether-agent-${GOOS}-${GOARCH}" ./cmd/labtether-agent
+          test_dir="/tmp/labtether-agent-test-binaries/${GOOS}-${GOARCH}"
+          mkdir -p "${test_dir}"
+          go test -c -o "${test_dir}/" ./...
+      - name: Stage Windows test binaries and testdata
+        env:
+          CGO_ENABLED: '0'
+          GOOS: windows
+          GOARCH: amd64
+        run: bash ./scripts/ci/stage-windows-tests.sh
       - name: Upload Windows test binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -302,15 +305,15 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # cross-build compiles the Windows tests on Linux. This job downloads and
-  # runs them: the agent token's private access list, the pseudo console
-  # terminal, the Administrators SSH key file and file replacement exist only
-  # on Windows. Only the packages that have Windows code.
+  # cross-build-windows-amd64 compiles the Windows tests on Linux. This job
+  # downloads and runs them: the agent token's private access list, the pseudo
+  # console terminal, the Administrators SSH key file and file replacement exist
+  # only on Windows. Only the packages that have Windows code.
   # internal/securityruntime also has some, but two of its shared case tests
   # still fail on Windows.
   windows-tests:
     name: Windows tests
-    needs: [qa-select, cross-build]
+    needs: [qa-select, cross-build-windows-amd64]
     if: needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_cross_platform == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
@@ -504,7 +507,7 @@ jobs:
 
   ci-result:
     name: CI result
-    needs: [line-limit, qa-select, go-checks, cross-build, windows-tests, installed-container, rust-agent, rust-agent-macos]
+    needs: [line-limit, qa-select, go-checks, cross-build, cross-build-windows-amd64, windows-tests, installed-container, rust-agent, rust-agent-macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

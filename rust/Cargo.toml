@@ -17,7 +17,7 @@ labtether-agent-local-api = { path = "crates/local-api" }
 labtether-agent-macos-sys = { path = "crates/macos-sys" }
 labtether-agent-platform = { path = "crates/platform" }
 labtether-agent-security = { path = "crates/security" }
-labtether-protocol = { git = "https://github.com/labtether/protocol", rev = "483ffb9afd17b75fd0d5e0d3b1c9d3f41fbfd594" }
+labtether-protocol = { git = "https://github.com/labtether/protocol", rev = "b78deb5b439c9c34579483e2ee7a501abd43f74f" }
 
 data-encoding = "2.11"
 ed25519-dalek = "3.0"
