@@ -344,7 +344,7 @@ jobs:
             New-Item -ItemType Directory -Force -Path $work | Out-Null
             Push-Location $work
             try {
-              & $bin -test.count=1 -test.timeout=10m
+              & $bin '-test.count=1' '-test.timeout=10m'
               $rc = $LASTEXITCODE
             } finally {
               Pop-Location
