@@ -19,6 +19,10 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   line-limit:
     name: Handwritten code / 500-line limit
@@ -31,7 +35,6 @@ jobs:
       - name: Read pinned cloc SHA-256
         id: cloc-meta
         run: |
-          set -euo pipefail
           sha="$(python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import importlib.util; s=importlib.util.spec_from_file_location("c", "scripts/ci/check-line-limit.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.CLOC_SHA256)')"
           test -n "${sha}"
           echo "sha256=${sha}" >> "${GITHUB_OUTPUT}"
@@ -44,7 +47,6 @@ jobs:
       - name: Fetch pinned cloc 2.10
         if: steps.cloc-cache.outputs.cache-hit != 'true'
         run: |
-          set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/cloc-2.10"
           curl --fail --location --silent --show-error --retry 3 \
             https://raw.githubusercontent.com/AlDanial/cloc/eb5cef64db2b2d4380f501568cc584b7cab4ba50/cloc \
@@ -85,7 +87,6 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           FULL_MODE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
         run: |
-          set -euo pipefail
           selector=(python3 scripts/ci/select-qa-contracts.py)
           if [[ "${FULL_MODE}" == "true" || -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
             selector+=(--full)
@@ -105,7 +106,6 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           FULL_MODE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
         run: |
-          set -euo pipefail
           selected=false
           macos=false
           if [[ "${FULL_MODE}" == "true" || -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]]; then
@@ -136,76 +136,47 @@ jobs:
     needs: qa-select
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    container: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
+    env:
+      GOTOOLCHAIN: local
+      GOPATH: /go
+      GOMODCACHE: /go/pkg/mod
+      GOCACHE: /go/cache
     timeout-minutes: 20
     steps:
       - name: Require selection gate
-        shell: bash
         env:
           SELECTION_RESULT: ${{ needs.qa-select.result }}
         run: test "${SELECTION_RESULT}" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      # Temporary until ci-toolchain includes iputils-ping.
+      - name: Install ping for network lifecycle tests
         if: needs.qa-select.outputs.checks_required != 'false'
+        run: DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y --no-install-recommends iputils-ping >/dev/null
+      - name: Restore Go caches
+        id: go-cache
+        if: needs.qa-select.outputs.checks_required != 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          go-version: '1.27.3'
+          path: |
+            /go/pkg/mod
+            /go/cache
+          key: go-cache-${{ runner.os }}-${{ runner.arch }}-go1.27.5-${{ hashFiles('go.sum') }}
+          restore-keys: go-cache-${{ runner.os }}-${{ runner.arch }}-go1.27.5-
       - name: Check formatting
         if: needs.qa-select.outputs.checks_required != 'false'
-        run: |
-          UNFORMATTED=$(gofmt -l .)
-          if [ -n "$UNFORMATTED" ]; then
-            echo "Go files need formatting:"
-            echo "$UNFORMATTED"
-            exit 1
-          fi
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - run: go vet ./...
         name: Vet
         if: needs.qa-select.outputs.checks_required != 'false'
-      # The terminal tests drive a real tmux; without it they skip.
-      - name: Install tmux
-        if: needs.qa-select.outputs.checks_required != 'false'
-        run: sudo apt-get install -y --no-install-recommends tmux
       - run: go test -race ./...
         name: Race test
         if: needs.qa-select.outputs.checks_required != 'false'
       - run: go build ./cmd/labtether-agent/
         name: Build
         if: needs.qa-select.outputs.checks_required != 'false'
-      - name: Cache pinned gosec
-        id: gosec-cache
-        if: needs.qa-select.outputs.checks_required != 'false'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/quality-bin/gosec
-          key: gosec-${{ runner.os }}-${{ runner.arch }}-go1.27.3-v2.30.0
-      - name: Install pinned source-quality tools
-        env:
-          GOBIN: ${{ runner.temp }}/quality-bin
-          CHECKS_REQUIRED: ${{ needs.qa-select.outputs.checks_required }}
-          GOSEC_CACHE_HIT: ${{ steps.gosec-cache.outputs.cache-hit }}
-        run: |
-          if [[ "${CHECKS_REQUIRED}" != "false" && ( "${GOSEC_CACHE_HIT}" != "true" || ! -x "${GOBIN}/gosec" ) ]]; then
-            go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
-          fi
-          # actionlint and gitleaks are release binaries pinned by SHA-256.
-          # Building both from source took about 40 seconds on every run.
-          fetch_tool() {
-            local binary="$1" sha="$2" url="$3"
-            local archive="${RUNNER_TEMP}/${binary}.tar.gz"
-            curl --fail --location --silent --show-error --retry 3 \
-              "${url}" --output "${archive}"
-            echo "${sha}  ${archive}" | sha256sum --check --quiet
-            mkdir -p "${GOBIN}"
-            tar -xzf "${archive}" -C "${GOBIN}" "${binary}"
-          }
-          fetch_tool actionlint \
-            8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 \
-            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          fetch_tool gitleaks \
-            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo "${GOBIN}" >> "${GITHUB_PATH}"
       - name: Go security scan
         if: needs.qa-select.outputs.checks_required != 'false'
         run: |
@@ -219,12 +190,26 @@ jobs:
           bash ./scripts/release/test-workflow-policy-cases.sh
       - name: Scan current source for secrets
         run: gitleaks dir . --no-banner --redact --timeout 300
+      - name: Save Go caches
+        if: needs.qa-select.outputs.checks_required != 'false' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /go/cache
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
   cross-build:
     name: cross-build (${{ matrix.goos }}, ${{ matrix.goarch }})
     needs: qa-select
     if: needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_cross_platform == 'true'
     runs-on: ubuntu-latest
+    container: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
+    env:
+      GOTOOLCHAIN: local
+      GOPATH: /go
+      GOMODCACHE: /go/pkg/mod
+      GOCACHE: /go/cache
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -246,9 +231,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - name: Restore Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          go-version: '1.27.3'
+          path: |
+            /go/pkg/mod
+            /go/cache
+          key: go-cache-${{ runner.os }}-${{ runner.arch }}-go1.27.5-${{ hashFiles('go.sum') }}
+          restore-keys: go-cache-${{ runner.os }}-${{ runner.arch }}-go1.27.5-
       - name: Compile target binary and tests
         env:
           CGO_ENABLED: '0'
@@ -256,7 +246,6 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           COMPILE_TESTS: ${{ matrix.compile_tests }}
         run: |
-          set -euo pipefail
           go build -trimpath \
             -o "/tmp/labtether-agent-${GOOS}-${GOARCH}" ./cmd/labtether-agent
           if [[ "${COMPILE_TESTS}" == "true" ]]; then
@@ -270,21 +259,31 @@ jobs:
     needs: qa-select
     if: needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_cross_platform == 'true'
     runs-on: ubuntu-latest
+    container: ghcr.io/labtether/ci-toolchain@sha256:f8951ec8d989612e7ee417402b0ea21c1c2f9e511182fb71d8ee843b1f5e4339
+    env:
+      GOTOOLCHAIN: local
+      GOPATH: /go
+      GOMODCACHE: /go/pkg/mod
+      GOCACHE: /go/cache
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - name: Restore Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          go-version: '1.27.3'
+          path: |
+            /go/pkg/mod
+            /go/cache
+          key: go-cache-${{ runner.os }}-${{ runner.arch }}-go1.27.5-${{ hashFiles('go.sum') }}
+          restore-keys: go-cache-${{ runner.os }}-${{ runner.arch }}-go1.27.5-
       - name: Compile windows/amd64 binary and tests
         env:
           CGO_ENABLED: '0'
           GOOS: windows
           GOARCH: amd64
         run: |
-          set -euo pipefail
           go build -trimpath \
             -o "/tmp/labtether-agent-${GOOS}-${GOARCH}" ./cmd/labtether-agent
           test_dir="/tmp/labtether-agent-test-binaries/${GOOS}-${GOARCH}"
@@ -395,6 +394,7 @@ jobs:
           docker run --rm --entrypoint /bin/sh labtether-agent:qa-contract \
             -eu -c 'test "$LABTETHER_TOKEN_FILE" = /var/lib/labtether/agent-token && touch /var/lib/labtether/write-probe'
 
+  # Host runner provides systemd so service.list tests run for real.
   rust-agent:
     name: Rust agent
     needs: qa-select
@@ -412,13 +412,17 @@ jobs:
           persist-credentials: false
       - name: Install mold linker
         run: sudo apt-get install -y --no-install-recommends mold
-      - name: Update stable Rust
-        run: rustup update stable --no-self-update
+      - name: Ensure latest stable Rust
+        run: |
+          local_ver="$(rustc +stable --version | sed 's/^rustc //')"
+          latest_ver="$(curl --fail --location --silent --show-error --retry 3 https://static.rust-lang.org/dist/channel-rust-stable.toml | python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["pkg"]["rustc"]["version"])')"
+          if [[ "${local_ver}" != "${latest_ver}" ]]; then
+            rustup update stable --no-self-update
+            rustup component add clippy rustfmt
+          fi
       - name: Read Rust version for cache key
         id: rustc
-        run: |
-          version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+        run: echo "version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')" >> "${GITHUB_OUTPUT}"
       - name: Cache Cargo registry and git
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -427,16 +431,14 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
           key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: |
-            cargo-registry-${{ runner.os }}-${{ runner.arch }}-
+          restore-keys: cargo-registry-${{ runner.os }}-${{ runner.arch }}-
       - name: Restore Rust target cache
         id: rust-target-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: rust/target/
           key: rust-target-mold-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
-          restore-keys: |
-            rust-target-mold-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+          restore-keys: rust-target-mold-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
       - name: Check formatting
         run: cargo fmt --check
       - name: Clippy
@@ -519,7 +521,6 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
           # The Rust agent jobs are checked here; the shared checker below
           # knows the Go jobs only. A selected job must pass; a job not
           # selected must be skipped.
