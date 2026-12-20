@@ -156,6 +156,8 @@ jobs:
           ref: refs/tags/${{ inputs.tag }}
           path: release-source
           persist-credentials: false
+          sparse-checkout: scripts/release/agent-release-public-key.b64
+          sparse-checkout-cone-mode: false
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -235,6 +237,8 @@ jobs:
           ref: refs/tags/${{ inputs.tag }}
           path: release-source
           persist-credentials: false
+          sparse-checkout: scripts/release/agent-release-public-key.b64
+          sparse-checkout-cone-mode: false
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:

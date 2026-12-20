@@ -6,6 +6,11 @@ on:
 
 permissions: {}
 
+# Run one container release at a time so the latest tag moves in order.
+concurrency:
+  group: container-release
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash
@@ -61,6 +66,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+      # Only the highest vX.Y.Z tag moves latest, so a patch for an older line
+      # never takes it from a newer release.
+      - name: Decide whether this release becomes latest
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          set -Eeuo pipefail
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          move_latest=false
+          if [[ "${RELEASE_VERSION}" =~ ${semver} ]]; then
+            highest="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/v" --jq '.[].ref' \
+              | sed 's|^refs/tags/||' | { grep -E "${semver}" || true; } | sort -V | tail -n 1)"
+            if [[ "${highest}" == "${RELEASE_VERSION}" ]]; then
+              move_latest=true
+            fi
+          fi
+          tags="ghcr.io/labtether/labtether-agent:${RELEASE_VERSION}"
+          if [[ "${move_latest}" == true ]]; then
+            tags+=$'\n'"ghcr.io/labtether/labtether-agent:latest"
+          fi
+          echo "move_latest=${move_latest}" >> "${GITHUB_OUTPUT}"
+          printf 'tags<<TAGS_EOF\n%s\nTAGS_EOF\n' "${tags}" >> "${GITHUB_OUTPUT}"
+
       - name: Build and push agent image
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -71,9 +101,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             VERSION=${{ github.ref_name }}
-          tags: |
-            ghcr.io/labtether/labtether-agent:${{ github.ref_name }}
-            ghcr.io/labtether/labtether-agent:latest
+          tags: ${{ steps.latest.outputs.tags }}
+          cache-from: type=gha,scope=agent-container
+          cache-to: type=gha,mode=max,scope=agent-container
           provenance: mode=max
           sbom: true
 

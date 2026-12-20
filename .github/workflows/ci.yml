@@ -28,10 +28,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Read pinned cloc SHA-256
+        id: cloc-meta
+        run: |
+          set -euo pipefail
+          sha="$(python3 -c 'import sys; sys.path.insert(0, "scripts/ci"); import importlib.util; s=importlib.util.spec_from_file_location("c", "scripts/ci/check-line-limit.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.CLOC_SHA256)')"
+          test -n "${sha}"
+          echo "sha256=${sha}" >> "${GITHUB_OUTPUT}"
+      - name: Cache pinned cloc 2.10
+        id: cloc-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cloc-2.10
+          key: cloc-2.10-${{ steps.cloc-meta.outputs.sha256 }}
+      - name: Fetch pinned cloc 2.10
+        if: steps.cloc-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/cloc-2.10"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://raw.githubusercontent.com/AlDanial/cloc/eb5cef64db2b2d4380f501568cc584b7cab4ba50/cloc \
+            --output "${RUNNER_TEMP}/cloc-2.10/cloc"
+          echo "${{ steps.cloc-meta.outputs.sha256 }}  ${RUNNER_TEMP}/cloc-2.10/cloc" | sha256sum --check --quiet
       - name: Check line-limit gate behavior
+        env:
+          LABTETHER_CLOC: ${{ runner.temp }}/cloc-2.10/cloc
         run: python3 -m unittest scripts/ci/test_line_limit.py
       - name: Enforce full-repository line limit
-        run: python3 scripts/ci/check-line-limit.py
+        run: python3 scripts/ci/check-line-limit.py --cloc "${RUNNER_TEMP}/cloc-2.10/cloc"
       - name: Block personal details
         run: python3 scripts/ci/check-private-info.py
 
@@ -73,9 +97,8 @@ jobs:
       # The Rust agent (rust/) has its own checks. They run when rust/ or
       # this workflow changes, when internal/securityruntime changes (the
       # Rust tests read its Go source and its shared case files), and on
-      # full runs. The macOS job runs when rust/ or this workflow changes,
-      # and on full runs: its build leaves out the command rules, the only
-      # part that reads internal/securityruntime.
+      # full runs. The macOS job skips Linux-only crates and paths and
+      # markdown docs under rust/.
       - name: Select Rust agent checks
         id: rust
         env:
@@ -92,7 +115,12 @@ jobs:
             if [[ -n "$(git diff --name-only "${BASE_SHA}" "${GITHUB_SHA}" -- rust internal/securityruntime .github/workflows/ci.yml)" ]]; then
               selected=true
             fi
-            if [[ -n "$(git diff --name-only "${BASE_SHA}" "${GITHUB_SHA}" -- rust .github/workflows/ci.yml)" ]]; then
+            if [[ -n "$(git diff --name-only "${BASE_SHA}" "${GITHUB_SHA}" -- \
+              rust .github/workflows/ci.yml \
+              ':(glob,exclude)rust/crates/capabilities/src/docker/**' \
+              ':(glob,exclude)rust/crates/capabilities/src/webservices/**' \
+              ':(glob,exclude)rust/crates/platform/src/linux/**' \
+              ':(glob,exclude)rust/**/*.md')" ]]; then
               macos=true
             fi
           fi
@@ -101,19 +129,16 @@ jobs:
           echo "rust_agent_macos=${macos}" >> "${GITHUB_OUTPUT}"
 
   go-checks:
-    needs: [line-limit, qa-select]
+    needs: qa-select
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Require source-size and selection gates
+      - name: Require selection gate
         shell: bash
         env:
-          LINE_LIMIT_RESULT: ${{ needs.line-limit.result }}
           SELECTION_RESULT: ${{ needs.qa-select.result }}
-        run: |
-          test "${LINE_LIMIT_RESULT}" = success
-          test "${SELECTION_RESULT}" = success
+        run: test "${SELECTION_RESULT}" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -143,12 +168,20 @@ jobs:
       - run: go build ./cmd/labtether-agent/
         name: Build
         if: needs.qa-select.outputs.checks_required != 'false'
+      - name: Cache pinned gosec
+        id: gosec-cache
+        if: needs.qa-select.outputs.checks_required != 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/quality-bin/gosec
+          key: gosec-${{ runner.os }}-${{ runner.arch }}-go1.27.3-v2.30.0
       - name: Install pinned source-quality tools
         env:
           GOBIN: ${{ runner.temp }}/quality-bin
           CHECKS_REQUIRED: ${{ needs.qa-select.outputs.checks_required }}
+          GOSEC_CACHE_HIT: ${{ steps.gosec-cache.outputs.cache-hit }}
         run: |
-          if [[ "${CHECKS_REQUIRED}" != "false" ]]; then
+          if [[ "${CHECKS_REQUIRED}" != "false" && ( "${GOSEC_CACHE_HIT}" != "true" || ! -x "${GOBIN}/gosec" ) ]]; then
             go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
           fi
           # actionlint and gitleaks are release binaries pinned by SHA-256.
@@ -184,20 +217,11 @@ jobs:
         run: gitleaks dir . --no-banner --redact --timeout 300
 
   cross-build:
+    name: Cross-build (linux/amd64, darwin/arm64, windows/amd64)
     needs: qa-select
     if: needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_cross_platform == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,15 +229,26 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.27.3'
-      - name: Compile ${{ matrix.goos }}/${{ matrix.goarch }} source and tests
+      - name: Compile linux/amd64, darwin/arm64, and windows/amd64 source and tests
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
         run: |
-          go build -trimpath -o /tmp/labtether-agent-${{ matrix.goos }}-${{ matrix.goarch }} ./cmd/labtether-agent
-          mkdir -p /tmp/labtether-agent-test-binaries
-          go test -c -o /tmp/labtether-agent-test-binaries/ ./...
+          set -euo pipefail
+          targets=(
+            "linux amd64"
+            "darwin arm64"
+            "windows amd64"
+          )
+          for target in "${targets[@]}"; do
+            read -r goos goarch <<< "${target}"
+            echo "::group::Compile ${goos}/${goarch}"
+            GOOS="${goos}" GOARCH="${goarch}" go build -trimpath \
+              -o "/tmp/labtether-agent-${goos}-${goarch}" ./cmd/labtether-agent
+            test_dir="/tmp/labtether-agent-test-binaries/${goos}-${goarch}"
+            mkdir -p "${test_dir}"
+            GOOS="${goos}" GOARCH="${goarch}" go test -c -o "${test_dir}/" ./...
+            echo "::endgroup::"
+          done
 
   # cross-build only compiles the Windows tests. This job runs them: the
   # agent token's private access list, the pseudo console terminal, the
@@ -248,12 +283,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build runnable agent image
-        run: |
-          docker build \
-            --build-arg "VERSION=ci-${GITHUB_SHA}" \
-            --tag labtether-agent:qa-contract \
-            .
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: labtether-agent:qa-contract
+          build-args: |
+            VERSION=ci-${{ github.sha }}
+          cache-from: type=gha,scope=agent-ci
+          cache-to: type=gha,mode=max,scope=agent-ci
       - name: Validate packaged entrypoint and non-root runtime
         run: |
           docker run --rm labtether-agent:qa-contract help |
@@ -283,23 +324,36 @@ jobs:
         run: |
           version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
-      - name: Cache Cargo registry and target
+      - name: Cache Cargo registry and git
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            rust/target/
-          key: rust-${{ runner.os }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
-            rust-${{ runner.os }}-${{ steps.rustc.outputs.version }}-
+            cargo-registry-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore Rust target cache
+        id: rust-target-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/
+          key: rust-target-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            rust-target-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
       - name: Check formatting
         run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
+      - name: Save Rust target cache
+        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.rust-target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/
+          key: ${{ steps.rust-target-cache.outputs.cache-primary-key }}
 
   # The macOS build is the monitoring edition the Mac App Store app
   # bundles: the system readers in crates/platform/src/macos and
@@ -325,23 +379,36 @@ jobs:
         run: |
           version=$(rustc --version | awk '{print $2 "-" $3}' | tr -dc 'A-Za-z0-9._-')
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
-      - name: Cache Cargo registry and target
+      - name: Cache Cargo registry and git
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            rust/target/
-          key: rust-${{ runner.os }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
-            rust-${{ runner.os }}-${{ steps.rustc.outputs.version }}-
+            cargo-registry-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore Rust target cache
+        id: rust-target-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/
+          key: rust-target-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            rust-target-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
       - name: Check formatting
         run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
+      - name: Save Rust target cache
+        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && steps.rust-target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rust/target/
+          key: ${{ steps.rust-target-cache.outputs.cache-primary-key }}
 
   ci-result:
     name: CI result
