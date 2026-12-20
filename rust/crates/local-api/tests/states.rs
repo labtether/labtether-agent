@@ -11,19 +11,18 @@
 
 #[path = "../../core/tests/common/mod.rs"]
 mod common;
-mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::support::{code_problems, codes, fixture, free_port, get, shape_differences};
 use common::pki::TestPki;
 use common::setup::{Running, TestDir, fast_timing, settings, start, write};
 use common::{EnrollAnswer, Hub, Pending};
 use data_encoding::BASE64;
 use labtether_agent_core::{Agent, StartError, Timing};
 use serde_json::{Value, json};
-use support::{code_problems, codes, fixture, free_port, get, shape_differences};
 use tokio::sync::watch;
 
 const SECRET: &str = "local-api-test-secret";

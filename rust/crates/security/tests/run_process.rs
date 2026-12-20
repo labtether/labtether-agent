@@ -3,15 +3,11 @@
 //! behind, a held pipe cannot hold the caller past `wait_delay`, and the
 //! child sees only the sanitized environment.
 
-#![cfg(target_os = "linux")]
-
-mod cases;
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use cases::policy;
+use crate::cases::policy;
 use labtether_agent_platform::process::kill_group;
 use labtether_agent_security::{RunError, RunRequest};
 

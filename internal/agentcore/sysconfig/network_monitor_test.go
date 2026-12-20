@@ -28,14 +28,14 @@ func TestNetworkMonitorDetectsChange(t *testing.T) {
 
 	mon := &NetworkMonitor{
 		OnChange: ch,
-		Interval: 50 * time.Millisecond,
+		Interval: 15 * time.Millisecond,
 		GetIPs:   func() string { return ipValue.Load().(string) },
 	}
 
 	go mon.Run(ctx)
 
 	// Let it do one tick with the initial value.
-	time.Sleep(80 * time.Millisecond)
+	time.Sleep(25 * time.Millisecond)
 
 	// Change the IP.
 	ipValue.Store("10.0.0.5")
@@ -50,13 +50,13 @@ func TestNetworkMonitorDetectsChange(t *testing.T) {
 
 func TestNetworkMonitorNoFalsePositive(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
 	defer cancel()
 
 	ch := make(chan struct{}, 1)
 	mon := &NetworkMonitor{
 		OnChange: ch,
-		Interval: 50 * time.Millisecond,
+		Interval: 15 * time.Millisecond,
 		GetIPs:   func() string { return "192.168.1.1" },
 	}
 

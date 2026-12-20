@@ -2,13 +2,11 @@
 //! bound and the token check, with a made-up handler for `disk.list` so no
 //! real feature is needed here.
 
-mod common;
-
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use common::setup::{TestDir, fast_timing, settings, start_with, write};
-use common::{Event, Hub};
+use crate::common::setup::{TestDir, fast_timing, settings, start_with, write};
+use crate::common::{Event, Hub};
 use labtether_agent_core::Features;
 use labtether_protocol::{
     DiskListData, DiskListedData, FileDataPayload, FileWrittenData, MSG_DISK_LIST, MSG_DISK_LISTED,
@@ -77,7 +75,7 @@ async fn agent_with(
     token: &str,
     workers: usize,
     features: Features,
-) -> (common::setup::Running, TestDir) {
+) -> (crate::common::setup::Running, TestDir) {
     hub.behaviour().accepted_tokens.insert(token.into());
     let dir = TestDir::new(name);
     write(&dir.path("agent-token"), token);

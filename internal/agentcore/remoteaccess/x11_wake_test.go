@@ -34,5 +34,5 @@ func TestX11WakeBlockedHelper(t *testing.T) {
 		return
 	}
 	time.Sleep(5 * time.Second)
-	os.Exit(0)
+	exitTestHelper(0)
 }

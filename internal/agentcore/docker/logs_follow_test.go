@@ -11,7 +11,7 @@ import (
 	"github.com/labtether/protocol"
 )
 
-// The former secured client silently imposed 30 seconds on follow bodies.
+// The former secured client silently imposed a short timeout on follow bodies.
 // Exercise the real manager past that exact deadline, then prove stop reaches
 // the upstream HTTP request and drains the stream owner.
 func TestDockerLogManagerFollowOutlivesDefaultHTTPTimeout(t *testing.T) {
@@ -28,7 +28,7 @@ func TestDockerLogManagerFollowOutlivesDefaultHTTPTimeout(t *testing.T) {
 		defer close(canceled)
 		_, _ = w.Write(dockerMuxFrame(1, "before timeout\n"))
 		w.(http.Flusher).Flush()
-		timer := time.NewTimer(31 * time.Second)
+		timer := time.NewTimer(200 * time.Millisecond)
 		defer timer.Stop()
 		select {
 		case <-r.Context().Done():
@@ -43,7 +43,7 @@ func TestDockerLogManagerFollowOutlivesDefaultHTTPTimeout(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client.httpClient.Timeout = 30 * time.Second
+	client.httpClient.Timeout = 100 * time.Millisecond
 	manager := NewDockerLogManager(client)
 	defer manager.CloseAll()
 	sender := newRecordingCollectorTransport(true)
@@ -57,11 +57,7 @@ func TestDockerLogManagerFollowOutlivesDefaultHTTPTimeout(t *testing.T) {
 	manager.mu.Unlock()
 	start()
 	for index, want := range []string{"before timeout", "after timeout"} {
-		wait := 2 * time.Second
-		if index == 1 {
-			wait = 33 * time.Second
-		}
-		message := waitForCollectorMessage(t, sender, wait)
+		message := waitForCollectorMessage(t, sender, 2*time.Second)
 		var line protocol.DockerLogsStreamData
 		if message.Type != protocol.MsgDockerLogsStream || json.Unmarshal(message.Data, &line) != nil || line.Data != want {
 			t.Fatalf("follow line %d: %s %s; want %q", index, message.Type, message.Data, want)
@@ -79,7 +75,7 @@ func TestDockerLogManagerFollowOutlivesDefaultHTTPTimeout(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("follow owner did not finish")
 	}
-	if client.httpClient.Timeout != 30*time.Second {
+	if client.httpClient.Timeout != 100*time.Millisecond {
 		t.Fatal("follow mutated normal request timeout")
 	}
 }

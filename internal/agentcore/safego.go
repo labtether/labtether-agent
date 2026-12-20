@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+var safeGoRestartDelay = time.Second
+
 // SafeGo launches fn in a goroutine with panic recovery. If fn panics,
 // the panic is logged and fn is restarted after a 1-second backoff.
 // Exits when ctx is cancelled.
@@ -34,7 +36,7 @@ func SafeGo(ctx context.Context, wg *sync.WaitGroup, name string, fn func(ctx co
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(time.Second):
+			case <-time.After(safeGoRestartDelay):
 			}
 		}
 	}()

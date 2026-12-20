@@ -12,12 +12,10 @@
 //! one_use_token_is_removed_after_commit. failed_commit_rolls_back is a unit
 //! test in `src/tests.rs`, because it needs a write that fails.
 
-mod common;
-
 use std::time::Duration;
 
-use common::setup::{TestDir, fast_timing, settings, start, write};
-use common::{EnrollAnswer, Event, Hub, Pending};
+use crate::common::setup::{TestDir, fast_timing, settings, start, write};
+use crate::common::{EnrollAnswer, Event, Hub, Pending};
 use data_encoding::{BASE64, HEXLOWER};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use labtether_agent_core::identity;

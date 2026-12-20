@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -125,18 +126,18 @@ func TestCappedOutputHelperProcess(t *testing.T) {
 		}
 	}
 	if separator == 0 || len(os.Args) != separator+4 {
-		os.Exit(97)
+		syscall.Exit(97)
 	}
 	stdoutBytes, stdoutErr := strconv.Atoi(os.Args[separator+1])
 	stderrBytes, stderrErr := strconv.Atoi(os.Args[separator+2])
 	exitCode, exitErr := strconv.Atoi(os.Args[separator+3])
 	if stdoutErr != nil || stderrErr != nil || exitErr != nil {
-		os.Exit(98)
+		syscall.Exit(98)
 	}
 
 	writeRepeated(os.Stdout, 'x', stdoutBytes)
 	writeRepeated(os.Stderr, 'y', stderrBytes)
-	os.Exit(exitCode)
+	syscall.Exit(exitCode)
 }
 
 func writeRepeated(file *os.File, value byte, total int) {
@@ -147,7 +148,7 @@ func writeRepeated(file *os.File, value byte, total int) {
 			amount = total
 		}
 		if _, err := file.Write(chunk[:amount]); err != nil {
-			os.Exit(99)
+			syscall.Exit(99)
 		}
 		total -= amount
 	}

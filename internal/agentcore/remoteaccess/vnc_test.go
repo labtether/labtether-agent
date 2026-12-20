@@ -230,7 +230,7 @@ func TestWaitForXvfbReadySucceedsWhenLockFileExists(t *testing.T) {
 }
 
 func TestWaitForXvfbReadyTimesOutWhenNoLockFile(t *testing.T) {
-	err := WaitForXvfbReady(87, 500*time.Millisecond)
+	err := WaitForXvfbReady(87, 150*time.Millisecond)
 	if err == nil {
 		t.Fatal("expected timeout error")
 	}

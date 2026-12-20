@@ -131,6 +131,7 @@ jobs:
           name: release-stage-${{ inputs.tag }}
           path: ${{ runner.temp }}/release-stage/
           include-hidden-files: true
+          compression-level: 0
           retention-days: 1
           if-no-files-found: error
 
@@ -149,6 +150,7 @@ jobs:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
+          sparse-checkout: scripts/release
 
       - name: Check out the tag for its pinned public key
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,6 +232,7 @@ jobs:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
+          sparse-checkout: scripts/release
 
       - name: Check out the tag for its pinned public key
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

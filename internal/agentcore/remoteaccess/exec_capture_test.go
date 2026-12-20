@@ -26,6 +26,9 @@ func (s commandOutputOwnerTransport) Context() context.Context { return s.ctx }
 // Releasing the descendant is an explicit fixture protocol; cancellation may
 // stop only the command's own process group, never unrelated processes.
 func TestHandleCommandRequestBoundsInheritedOutputDrain(t *testing.T) {
+	originalDrain := remoteCommandOutputDrainTimeout
+	remoteCommandOutputDrainTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { remoteCommandOutputDrainTimeout = originalDrain })
 	for _, mode := range []string{"exited-parent", "canceled-owner"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
@@ -207,16 +210,16 @@ func TestRemoteCommandOutputHelper(t *testing.T) {
 	switch mode {
 	case "flood":
 		_, _ = os.Stdout.Write([]byte(strings.Repeat("x", MaxCommandOutputBytes*3)))
-		return
+		exitTestHelper(0)
 	case "exit-2":
 		fmt.Fprint(os.Stderr, "missing: no such file")
-		os.Exit(2)
+		exitTestHelper(2)
 	case "exit-0":
 		fmt.Fprintln(os.Stdout, "listing")
-		return
+		exitTestHelper(0)
 	case "sleep":
 		time.Sleep(30 * time.Second)
-		return
+		exitTestHelper(0)
 	}
 	if mode == "held-output" {
 		fmt.Fprintln(os.Stdout, "held-output-ready")
@@ -229,7 +232,7 @@ func TestRemoteCommandOutputHelper(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "closed"), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		return
+		exitTestHelper(0)
 	}
 	if mode != "exited-parent" && mode != "canceled-owner" {
 		t.Fatalf("unknown fixture mode %q", mode)
@@ -248,6 +251,7 @@ func TestRemoteCommandOutputHelper(t *testing.T) {
 	if mode == "canceled-owner" {
 		waitRemoteCommandFixtureFile(filepath.Join(dir, "release"), 8*time.Second)
 	}
+	exitTestHelper(0)
 }
 
 func waitRemoteCommandFixtureFile(path string, timeout time.Duration) bool {

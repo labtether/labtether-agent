@@ -65,9 +65,7 @@ jobs:
           update_key="$(tr -d '[:space:]' < scripts/release/agent-release-public-key.b64)"
           test -n "${update_key}"
           targets=(
-            "linux amd64 linux-amd64"
             "linux arm64 linux-arm64"
-            "windows amd64 windows-amd64.exe"
             "windows arm64 windows-arm64.exe"
           )
           for target in "${targets[@]}"; do

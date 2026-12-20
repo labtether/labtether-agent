@@ -7,12 +7,10 @@
 //! once per re-enrollment spacing. A current Hub refuses a socket without a
 //! token (403) only for a device an admin rejected.
 
-mod common;
-
 use std::time::Duration;
 
-use common::setup::{TestDir, fast_timing, settings, start, write};
-use common::{Behaviour, EnrollAnswer, Event, Hub, free_address};
+use crate::common::setup::{TestDir, fast_timing, settings, start, write};
+use crate::common::{Behaviour, EnrollAnswer, Event, Hub, free_address};
 use labtether_agent_core::Timing;
 
 const WAIT: Duration = Duration::from_secs(10);

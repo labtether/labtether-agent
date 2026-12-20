@@ -1,14 +1,10 @@
 //! The Go agent's output cases, from the data file its own tests read. The
 //! capture cases start `sh -c script` through `CommandPolicy::run`.
 
-#![cfg(target_os = "linux")]
-
-mod cases;
-
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use cases::{assert_none, load, mismatch, policy};
+use crate::cases::{assert_none, load, mismatch, policy};
 use labtether_agent_security::{CappedBuffer, Capture, RunRequest};
 use serde::Deserialize;
 

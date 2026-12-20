@@ -42,7 +42,7 @@ func TestDockerExecSetupBudgetDoesNotLimitDuplexSession(t *testing.T) {
 	defer server.Close()
 	client.httpClient.Timeout = 30 * time.Second // Production default hides Writer unless removed.
 	manager := NewDockerExecManager(client)
-	manager.setupTimeout = 500 * time.Millisecond
+	manager.setupTimeout = 100 * time.Millisecond
 	defer manager.CloseAll()
 	sender := newRecordingCollectorTransport(true)
 	raw, _ := json.Marshal(protocol.DockerExecStartData{SessionID: "live", ContainerID: "ct-1", TTY: true})

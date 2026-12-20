@@ -130,7 +130,7 @@ func TestWebRTCInputCleanupReleasesPossiblyPressedButtonAfterError(t *testing.T)
 func TestWebRTCInputCanceledHelperIsReaped(t *testing.T) {
 	if os.Getenv("LABTETHER_TEST_INPUT_HELPER") == "1" {
 		time.Sleep(2 * time.Second)
-		os.Exit(0)
+		exitTestHelper(0)
 	}
 	executable, err := os.Executable()
 	if err != nil {

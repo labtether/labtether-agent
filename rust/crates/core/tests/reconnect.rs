@@ -2,12 +2,10 @@
 //! backoff 50 ms doubling to 400 ms, a 2 s wait after three refused
 //! credentials, ping every 100 ms and a 600 ms pong deadline.
 
-mod common;
-
 use std::time::Duration;
 
-use common::setup::{TestDir, fast_timing, settings, start, write};
-use common::{Event, Hub};
+use crate::common::setup::{TestDir, fast_timing, settings, start, write};
+use crate::common::{Event, Hub};
 use tokio::time::Instant;
 
 const WAIT: Duration = Duration::from_secs(10);

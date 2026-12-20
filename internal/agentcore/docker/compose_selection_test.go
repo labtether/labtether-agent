@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestComposeSelectionChild(t *testing.T) {
 	}
 	if os.Args[marker] == "compose-output-child" {
 		_, _ = os.Stdout.WriteString(strings.Repeat("x", 262144))
-		os.Exit(0)
+		syscall.Exit(0)
 	}
 	if os.Args[marker] == "compose-wait-child" {
 		if os.WriteFile(os.Args[marker+1], []byte("started"), 0o600) != nil {
@@ -82,7 +83,7 @@ func TestComposeSelectionChild(t *testing.T) {
 		os.Exit(5)
 	}
 	_, _ = os.Stdout.WriteString("compose ok")
-	os.Exit(0)
+	syscall.Exit(0)
 }
 
 func composeTestSelection(t *testing.T) composeSelection {
