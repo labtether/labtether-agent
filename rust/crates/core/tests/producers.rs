@@ -14,7 +14,7 @@ use labtether_agent_core::outbox::SendError;
 use labtether_agent_core::{Features, HubSender, Stop};
 use labtether_protocol::{DiskListData, DiskListedData, MSG_DISK_LIST, MSG_DISK_LISTED, Message};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 const WAIT: Duration = Duration::from_secs(10);
 const KIND: &str = "test.produced";
@@ -76,9 +76,12 @@ fn steered(
     Features,
     std_mpsc::Sender<Order>,
     mpsc::UnboundedReceiver<Outcome>,
+    Arc<Notify>,
 ) {
     let (orders, order_rx) = std_mpsc::channel::<Order>();
     let (out, outcomes) = mpsc::unbounded_channel();
+    let started = Arc::new(Notify::new());
+    let mark_started = started.clone();
     let order_rx = Mutex::new(order_rx);
     let mut features = Features::new();
     features.on_request(
@@ -91,6 +94,7 @@ fn steered(
         },
     );
     features.on_start("steered", move |sender: &dyn HubSender, stop: &Stop| {
+        mark_started.notify_one();
         let orders = order_rx.lock().unwrap();
         while !stop.is_stopped() {
             match orders.recv_timeout(Duration::from_millis(20)) {
@@ -120,7 +124,7 @@ fn steered(
         }
         returned.store(true, Ordering::SeqCst);
     });
-    (features, orders, outcomes)
+    (features, orders, outcomes, started)
 }
 
 async fn start(
@@ -176,7 +180,7 @@ async fn a_flood_waits_for_a_slow_socket_and_leaves_the_read_loop_free() {
     let mut hub = Hub::start(None).await;
     // A slow Hub: the agent's socket fills and its writes wait.
     hub.behaviour().read_pause = Duration::from_millis(2);
-    let (features, orders, mut outcomes) = steered(Arc::default());
+    let (features, orders, mut outcomes, _) = steered(Arc::default());
     let (running, _dir) = start(&hub, "flood", 1, 64, features).await;
     hub.wait_connected(WAIT).await;
     orders
@@ -216,7 +220,7 @@ async fn a_flood_waits_for_a_slow_socket_and_leaves_the_read_loop_free() {
 async fn a_stalled_send_waits_then_fails_and_is_never_resent() {
     let mut hub = Hub::start(None).await;
     hub.behaviour().stall = true;
-    let (features, orders, mut outcomes) = steered(Arc::default());
+    let (features, orders, mut outcomes, _) = steered(Arc::default());
     let (running, _dir) = start(&hub, "stall", 20, 64, features).await;
     hub.wait_connected(WAIT).await;
     orders
@@ -292,7 +296,7 @@ async fn a_stalled_send_waits_then_fails_and_is_never_resent() {
 #[tokio::test]
 async fn offline_sends_fail_at_once_and_are_not_kept() {
     let mut hub = Hub::start(None).await;
-    let (features, orders, mut outcomes) = steered(Arc::default());
+    let (features, orders, mut outcomes, _) = steered(Arc::default());
     let (running, _dir) = start(&hub, "offline", 20, 64, features).await;
     hub.wait_connected(WAIT).await;
     hub.behaviour().refuse_upgrade = true;
@@ -333,9 +337,11 @@ async fn offline_sends_fail_at_once_and_are_not_kept() {
 async fn stopping_the_agent_stops_its_producers() {
     let hub = Hub::start(None).await;
     let returned = Arc::new(AtomicBool::new(false));
-    let (features, _orders, _outcomes) = steered(returned.clone());
+    let (features, _orders, _outcomes, started) = steered(returned.clone());
     let (running, _dir) = start(&hub, "stop", 20, 64, features).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::timeout(WAIT, started.notified())
+        .await
+        .expect("the producer started");
     assert!(!returned.load(Ordering::SeqCst));
     running.stop().await;
     assert!(returned.load(Ordering::SeqCst), "the producer still runs");

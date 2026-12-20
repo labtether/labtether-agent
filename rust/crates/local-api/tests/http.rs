@@ -40,14 +40,39 @@ fn token() -> LocalAuth {
 
 fn quick() -> Limits {
     Limits {
-        retry_first: Duration::from_millis(200),
-        retry_max: Duration::from_millis(400),
+        retry_first: Duration::from_millis(50),
+        retry_max: Duration::from_millis(100),
         max_connections: 2,
-        header_timeout: Duration::from_millis(500),
+        header_timeout: Duration::from_millis(200),
         max_header_bytes: 8 * 1024,
-        max_age: Duration::from_secs(2),
-        close_grace: Duration::from_millis(500),
+        max_age: Duration::from_millis(500),
+        close_grace: Duration::from_millis(200),
     }
+}
+
+/// Opens a keep-alive connection and reads response headers so the server is
+/// guaranteed to have accepted it and acquired a connection slot.
+async fn hold_open(port: u16) -> TcpStream {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream
+        .write_all(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        let read = tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::io::AsyncReadExt::read(&mut stream, &mut byte),
+        )
+        .await
+        .expect("keep-alive response headers")
+        .unwrap();
+        assert_eq!(read, 1, "keep-alive connection closed early");
+        head.push(byte[0]);
+    }
+    assert!(head.starts_with(b"HTTP/1.1 200 OK\r\n"));
+    stream
 }
 
 /// Starts the API with the `connected` fixture's view.
@@ -241,7 +266,7 @@ async fn busy_port_is_retried() {
     tokio::spawn(
         async move { run_with("labtether-agent", &settings, source, quick(), receiver).await },
     );
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_millis(75)).await;
     drop(holder);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while tokio::time::Instant::now() < deadline {
@@ -250,7 +275,7 @@ async fn busy_port_is_retried() {
         {
             return;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the API did not bind after the port was freed");
 }
@@ -296,14 +321,23 @@ async fn limits_keep_the_api_answering() {
     assert!(closed.is_ok(), "a slow header is cut off");
     // Two idle connections fill the slots; a third is closed at once; the
     // slots come back when those two reach their age limit.
-    let _idle1 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let _idle2 = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let _idle1 = hold_open(port).await;
+    let _idle2 = hold_open(port).await;
     let refused = get(port, "/healthz", &[]).await;
     assert!(
         refused.map(|a| a.status).unwrap_or(0) != 200,
         "a third connection is refused"
     );
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(get(port, "/healthz", &[]).await.unwrap().status, 200);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let mut recovered = false;
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(answer) = get(port, "/healthz", &[]).await
+            && answer.status == 200
+        {
+            recovered = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(recovered, "slots returned after max_age");
 }
