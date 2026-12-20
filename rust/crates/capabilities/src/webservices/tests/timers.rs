@@ -4,7 +4,7 @@
 //! at once per `webservice.sync`.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use super::Recorder;
 use crate::webservices::run;
 use crate::webservices::sync::{Requests, Woken};
 
-const INTERVAL: Duration = Duration::from_millis(1000);
+const INTERVAL: Duration = Duration::from_millis(500);
 
 /// Runs the producer until `count` reports arrived (or 8 s), then stops
 /// it; the reports' arrival times from the start, and whether the thread
@@ -87,7 +87,7 @@ fn reports_every_interval_and_stops() {
     let (times, data, ended) = reports(sender, 3, Duration::ZERO);
     assert_eq!(times.len(), 3, "{times:?}");
     for pair in times.windows(2) {
-        assert!(pair[1] - pair[0] >= Duration::from_millis(900), "{times:?}");
+        assert!(pair[1] - pair[0] >= Duration::from_millis(450), "{times:?}");
     }
     assert!(ended, "the producer outlived the stop");
     let report = &data[0];
@@ -112,7 +112,7 @@ fn first_report_waits_an_interval_when_connected_at_start() {
     let (times, _, ended) = reports(sender, 1, Duration::ZERO);
     assert_eq!(times.len(), 1, "{times:?}");
     assert!(
-        times[0] >= INTERVAL - Duration::from_millis(50),
+        times[0] >= INTERVAL - Duration::from_millis(30),
         "{times:?}"
     );
     assert!(ended);
@@ -129,7 +129,7 @@ fn waits_a_whole_interval_when_offline_at_start() {
     sender.offline.store(true, Ordering::SeqCst);
     let (times, _, ended) = reports(sender, 1, Duration::from_millis(5));
     assert_eq!(times.len(), 1, "{times:?}");
-    assert!(times[0] >= Duration::from_millis(900), "{times:?}");
+    assert!(times[0] >= Duration::from_millis(450), "{times:?}");
     assert!(ended);
 }
 
@@ -182,7 +182,7 @@ fn sync_runs_one_cycle_per_request_at_once() {
         let _ = done.send(());
     });
     let mut times = Vec::new();
-    collect(&sender, started, Duration::from_millis(300), &mut times);
+    collect(&sender, started, Duration::from_millis(200), &mut times);
     assert_eq!(times.len(), 0, "a report at start: {times:?}");
     let asks: Vec<_> = (0..2)
         .map(|_| {
@@ -199,18 +199,18 @@ fn sync_runs_one_cycle_per_request_at_once() {
         seen.iter().all(|n| *n >= 1),
         "returned before its cycle: {seen:?}"
     );
-    collect(&sender, started, Duration::from_millis(1600), &mut times);
+    collect(&sender, started, Duration::from_millis(700), &mut times);
     assert_eq!(times.len(), 3, "{times:?}");
-    assert!(times[0] < Duration::from_millis(700), "{times:?}");
-    assert!(times[1] < Duration::from_millis(700), "{times:?}");
+    assert!(times[0] < Duration::from_millis(400), "{times:?}");
+    assert!(times[1] < Duration::from_millis(400), "{times:?}");
     let tick = times[2];
     assert!(
-        tick >= Duration::from_millis(900) && tick < Duration::from_millis(1250),
+        tick >= Duration::from_millis(450) && tick < Duration::from_millis(650),
         "the interval moved: {times:?}"
     );
-    // The next tick is about 0.4 s away: the stop must not wait for it.
+    // The next tick is about 0.3 s away: the stop must not wait for it.
     stop.stop();
-    assert!(ended.recv_timeout(Duration::from_millis(300)).is_ok());
+    assert!(ended.recv_timeout(Duration::from_millis(200)).is_ok());
     let after = Instant::now();
     requests.ask();
     assert!(
@@ -227,16 +227,26 @@ fn each_sync_request_gets_its_own_cycle() {
     let requests = Arc::new(Requests::default());
     let stop = Stop::new();
     let _open = requests.open(&stop);
+    let arrived = Arc::new(AtomicUsize::new(0));
     let asks: Vec<_> = (0..2)
         .map(|_| {
             let requests = Arc::clone(&requests);
-            std::thread::spawn(move || requests.ask())
+            let arrived = Arc::clone(&arrived);
+            std::thread::spawn(move || {
+                arrived.fetch_add(1, Ordering::SeqCst);
+                requests.ask();
+            })
         })
         .collect();
     let soon = || Instant::now() + Duration::from_secs(2);
     assert_eq!(requests.wait(soon(), &stop), Woken::Sync);
-    // Both requests are in before the first cycle ends.
-    std::thread::sleep(Duration::from_millis(100));
+    // Wait until both threads are ready, then give the second a moment to enqueue.
+    let deadline = soon();
+    while arrived.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(arrived.load(Ordering::SeqCst), 2);
+    std::thread::sleep(Duration::from_millis(20));
     requests.served();
     assert_eq!(
         requests.wait(soon(), &stop),
@@ -247,6 +257,6 @@ fn each_sync_request_gets_its_own_cycle() {
     for ask in asks {
         ask.join().unwrap();
     }
-    let short = Instant::now() + Duration::from_millis(50);
+    let short = Instant::now() + Duration::from_millis(25);
     assert_eq!(requests.wait(short, &stop), Woken::Due);
 }

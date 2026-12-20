@@ -15,6 +15,19 @@ use labtether_agent_core::Timing;
 
 const WAIT: Duration = Duration::from_secs(10);
 
+async fn wait_for_connection_error(
+    running: &crate::common::setup::Running,
+) -> labtether_agent_core::link_status::ConnectionView {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let view = running.agent.status_view().connection;
+        if view.last_error.is_some() || tokio::time::Instant::now() >= deadline {
+            return view;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// A Hub that refuses sockets without a token and accepts `token` once.
 fn refusing_hub(token: &str) -> Behaviour {
     let mut behaviour = Behaviour {
@@ -67,13 +80,12 @@ async fn staged_token_enrolls_when_the_hub_comes_back() {
         &[("LABTETHER_ENROLLMENT_TOKEN_FILE", &token_path)],
     );
     let running = start(settings.clone(), fast_timing()).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let view = wait_for_connection_error(&running).await;
     assert!(
         token_file.exists(),
         "a failed enrollment keeps the one-use token file"
     );
     assert!(dir.read("agent-token").is_none());
-    let view = running.agent.status_view().connection;
     assert_eq!(
         (
             view.state.as_str(),
@@ -145,7 +157,13 @@ async fn refused_token_when_the_hub_comes_back_falls_back_to_pending_once() {
         &[("LABTETHER_ENROLLMENT_TOKEN_FILE", &token_path)],
     );
     let running = start(settings, fast_timing()).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        wait_for_connection_error(&running)
+            .await
+            .last_error
+            .is_some(),
+        "expected a failed connection attempt while no Hub listens"
+    );
 
     // The Hub closes each pending socket at once, so the agent reconnects.
     let behaviour = Behaviour {

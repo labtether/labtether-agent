@@ -25,7 +25,16 @@ async fn enroll_late(
     pairs.extend_from_slice(extra);
     let settings = settings(dir, &format!("wss://{addr}/ws/agent"), &pairs);
     let running = start(settings, fast_timing()).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while running.agent.status_view().connection.last_error.is_none()
+        && tokio::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        running.agent.status_view().connection.last_error.is_some(),
+        "expected a failed connection attempt while no Hub listens"
+    );
     assert!(dir.read("agent-token").is_none(), "no Hub, no enrollment");
 
     let mut behaviour = Behaviour {

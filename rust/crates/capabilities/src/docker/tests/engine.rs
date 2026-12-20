@@ -271,9 +271,13 @@ fn a_stop_ends_a_request_the_engine_never_answers() {
     let stand_in = StandIn::start("silent", vec![("/version".into(), Reply::Silent)]);
     let stop = Stop::new();
     let api = engine_for(&stand_in, &stop);
+    let requests = Arc::clone(&stand_in.requests);
     let stopper = stop.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while requests.lock().unwrap().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         stopper.stop();
     });
     let started = Instant::now();

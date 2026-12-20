@@ -1,32 +1,32 @@
 # gosec allowlist
-# format: rule_id<TAB>path<TAB>line<TAB>justification
+# format: rule_id<TAB>path<TAB>symbol<TAB>code_hash<TAB>occurrence<TAB>justification
 # policy: entries must be explicitly reviewed; new findings fail CI until added with rationale.
-G101	internal/agentcore/ws_transport.go	48	Machine-readable token persistence status code; not a credential or secret.
-G304	internal/agentcore/sysconfig/network_stats_linux.go	40	Path uses an interface name returned by the local kernel through net.Interfaces plus a fixed sysfs statistics suffix.
-G304	internal/agentplatform/linux/provider_metadata.go	390	Key-value reader is called only for the fixed local /etc/os-release metadata path.
-G304	internal/agentplatform/linux/provider_metadata.go	419	Trimmed metadata reader is called only with fixed local /proc and /sys paths selected by the agent.
-G204	scripts/release/internal/releasecontract/proof.go	108	Host proof executes only the exact staged release binary selected from a fixed manifest target map, with empty environment, timeout, and bounded output.
-G302	scripts/release/internal/releasecontract/archive.go	201	Deterministic release archive is a public distributable and is intentionally created mode 0644 after no-replace path validation.
-G304	scripts/release/internal/releasecontract/archive.go	100-104	Source archive extraction writes only validated safe relative paths under a fresh private destination using O_EXCL and bounded file sizes.
-G304	scripts/release/internal/releasecontract/archive.go	147	Exported go.mod is a required validated regular file inside the freshly extracted release source tree.
-G304	scripts/release/internal/releasecontract/archive.go	191	Archive source is validated as a regular file, matched to the opened inode, bounded by size, and required to match the exact entry name.
-G304	scripts/release/internal/releasecontract/archive.go	201	Archive output path is prechecked for nonexistence and created with O_EXCL so no existing file or symlink is followed.
-G304	scripts/release/internal/releasecontract/archive.go	270	Release archive input is validated as a regular bounded file before gzip/tar verification.
-G304	scripts/release/internal/releasecontract/contract.go	194	Pinned public key path is fixed under the repository release directory and validated as a small regular non-symlink file.
-G304	scripts/release/internal/releasecontract/github.go	64	GitHub release JSON is a local inspection input validated as a small regular non-symlink file and decoded with a bounded reader.
-G304	scripts/release/internal/releasecontract/github.go	316	Draft inspection receipt is a local control file validated as a small regular non-symlink file before strict JSON decoding.
-G304	scripts/release/internal/releasecontract/proof.go	201	Host proof file is validated as a small regular non-symlink file before strict JSON decoding and manifest binding.
-G304	scripts/release/internal/releasecontract/stage.go	88	Release asset files are validated as regular non-symlink files with bounded size and before/after SameFile checks while hashing.
-G304	scripts/release/internal/releasecontract/stage.go	133	Release control output uses a validated non-symlink parent and O_EXCL no-replace creation.
-G304	scripts/release/internal/releasecontract/verify_manifest.go	186	Sealed release manifest is validated as a small regular file and compared byte-for-byte against the regenerated manifest.
-G304	scripts/release/internal/releasecontract/verify_binary.go	30	Release binary is validated as a bounded regular file with executable magic, architecture, and Go build-info checks.
-G304	scripts/release/internal/releasecontract/verify_binary.go	134	Signed metadata path is derived from validated asset names and read only after small regular-file validation.
-G304	scripts/release/internal/releasecontract/verify_binary.go	172	Detached signature path is derived from validated asset names and read only after small regular-file validation.
-G304	scripts/release/internal/releasecontract/verify.go	171	Checksum path is derived from a validated manifest asset and read only after small regular-file validation.
-G304	scripts/release/internal/releasecontract/verify_binary.go	187	Build record path is fixed in the private release-control directory and validated as a small regular file before strict JSON decoding.
-G304	scripts/release/internal/releasecontract/verify_manifest.go	219	Release manifest path is fixed in the private release-control directory and validated as a small regular file before strict JSON decoding.
-G703	internal/agentcore/managed_file.go	26	Every caller passes a path the root-owned service picks: a fixed /etc/labtether default, a LABTETHER_*_FILE variable from the service environment, a local-only setting the Hub cannot push, or the agent's own executable path. Final symlinks and changed files are refused.
-G703	internal/agentcore/managed_file.go	34	Same paths as line 26. The file is opened only after Lstat showed a regular file, and SameFile checks it is the same file.
-G703	internal/agentcore/connector_discovery.go	140	Docker endpoint comes from the service environment or a Hub setting that only applies with remote overrides on and is checked to be an absolute path. Stat reads only metadata; the result is not sent anywhere.
-G703	internal/agentcore/self_update_unix.go	54	Destination is the agent's own executable path from os.Executable plus a fixed .previous suffix. The old file there is removed first; the supplied installers put the agent in /usr/local/bin, which only root can write.
-G706	cmd/labtether-agent/parent_lifetime.go	37	Logged value is an int parsed with strconv.Atoi, so it cannot carry newlines or other log text.
+G101	internal/agentcore/ws_transport.go	<const:agentTokenPersistenceFailed>	0f3c642934f3e50d	1	Machine-readable token persistence status code; not a credential or secret.
+G304	internal/agentcore/sysconfig/network_stats_linux.go	readUint64File	85462a05149442c9	1	Path uses an interface name returned by the local kernel through net.Interfaces plus a fixed sysfs statistics suffix.
+G304	internal/agentplatform/linux/provider_metadata.go	parseKeyValueFile	47707115b63c255a	1	Key-value reader is called only for the fixed local /etc/os-release metadata path.
+G304	internal/agentplatform/linux/provider_metadata.go	readTrimmedFile	47707115b63c255a	1	Trimmed metadata reader is called only with fixed local /proc and /sys paths selected by the agent.
+G204	scripts/release/internal/releasecontract/proof.go	CreateHostProof	01981774db6ea3f4	1	Host proof executes only the exact staged release binary selected from a fixed manifest target map, with empty environment, timeout, and bounded output.
+G302	scripts/release/internal/releasecontract/archive.go	CreateDeterministicArchive	e0fedae8dc80e052	1	Deterministic release archive is a public distributable and is intentionally created mode 0644 after no-replace path validation.
+G304	scripts/release/internal/releasecontract/archive.go	ExtractSourceArchive	a3fa32c74f01a05a	1	Source archive extraction writes only validated safe relative paths under a fresh private destination using O_EXCL and bounded file sizes.
+G304	scripts/release/internal/releasecontract/archive.go	validateExportedGoMod	9615a6b9084e41f6	1	Exported go.mod is a required validated regular file inside the freshly extracted release source tree.
+G304	scripts/release/internal/releasecontract/archive.go	CreateDeterministicArchive	a9006a6c818cbc7a	1	Archive source is validated as a regular file, matched to the opened inode, bounded by size, and required to match the exact entry name.
+G304	scripts/release/internal/releasecontract/archive.go	CreateDeterministicArchive	e0fedae8dc80e052	1	Archive output path is prechecked for nonexistence and created with O_EXCL so no existing file or symlink is followed.
+G304	scripts/release/internal/releasecontract/archive.go	VerifyDeterministicArchive	e961bc0740f603f0	1	Release archive input is validated as a regular bounded file before gzip/tar verification.
+G304	scripts/release/internal/releasecontract/contract.go	DecodePinnedPublicKey	3220bea7ae5402c7	1	Pinned public key path is fixed under the repository release directory and validated as a small regular non-symlink file.
+G304	scripts/release/internal/releasecontract/github.go	ParseGitHubRelease	f3d194608c3eb7d2	1	GitHub release JSON is a local inspection input validated as a small regular non-symlink file and decoded with a bounded reader.
+G304	scripts/release/internal/releasecontract/github.go	parseInspectionReceipt	9615a6b9084e41f6	1	Draft inspection receipt is a local control file validated as a small regular non-symlink file before strict JSON decoding.
+G304	scripts/release/internal/releasecontract/proof.go	parseHostProof	9615a6b9084e41f6	1	Host proof file is validated as a small regular non-symlink file before strict JSON decoding and manifest binding.
+G304	scripts/release/internal/releasecontract/stage.go	HashRegularFile	f3d194608c3eb7d2	1	Release asset files are validated as regular non-symlink files with bounded size and before/after SameFile checks while hashing.
+G304	scripts/release/internal/releasecontract/stage.go	WriteNoReplace	e1d3116094161b68	1	Release control output uses a validated non-symlink parent and O_EXCL no-replace creation.
+G304	scripts/release/internal/releasecontract/verify_manifest.go	VerifySealedManifest	fcdd4e9c2a887799	1	Sealed release manifest is validated as a small regular file and compared byte-for-byte against the regenerated manifest.
+G304	scripts/release/internal/releasecontract/verify_binary.go	verifyRawBinary	f3d194608c3eb7d2	1	Release binary is validated as a bounded regular file with executable magic, architecture, and Go build-info checks.
+G304	scripts/release/internal/releasecontract/verify_binary.go	verifySignedMetadata	9e66bb489d0fbdd5	1	Signed metadata path is derived from validated asset names and read only after small regular-file validation.
+G304	scripts/release/internal/releasecontract/verify_binary.go	verifySignedMetadata	71cf441bf9ab9bd0	1	Detached signature path is derived from validated asset names and read only after small regular-file validation.
+G304	scripts/release/internal/releasecontract/verify.go	verifyChecksumFile	9615a6b9084e41f6	1	Checksum path is derived from a validated manifest asset and read only after small regular-file validation.
+G304	scripts/release/internal/releasecontract/verify_binary.go	readBuildRecord	f3d194608c3eb7d2	1	Build record path is fixed in the private release-control directory and validated as a small regular file before strict JSON decoding.
+G304	scripts/release/internal/releasecontract/verify_manifest.go	ParseManifest	9615a6b9084e41f6	1	Release manifest path is fixed in the private release-control directory and validated as a small regular file before strict JSON decoding.
+G703	internal/agentcore/managed_file.go	readBoundedRegularFile	70fdb2a1888d199d	1	Every caller passes a path the root-owned service picks: a fixed /etc/labtether default, a LABTETHER_*_FILE variable from the service environment, a local-only setting the Hub cannot push, or the agent's own executable path. Final symlinks and changed files are refused.
+G703	internal/agentcore/managed_file.go	readBoundedRegularFile	f3d194608c3eb7d2	1	Same paths as line 26. The file is opened only after Lstat showed a regular file, and SameFile checks it is the same file.
+G703	internal/agentcore/connector_discovery.go	dockerEndpointReachable	2d223f18e759f1a7	1	Docker endpoint comes from the service environment or a Hub setting that only applies with remote overrides on and is checked to be an absolute path. Stat reads only metadata; the result is not sent anywhere.
+G703	internal/agentcore/self_update_unix.go	copyExecutable	9aacde12fd1cda09	1	Destination is the agent's own executable path from os.Executable plus a fixed .previous suffix. The old file there is removed first; the supplied installers put the agent in /usr/local/bin, which only root can write.
+G706	cmd/labtether-agent/parent_lifetime.go	contextWithConfiguredParent	97e08bb8d184e5dc	1	Logged value is an int parsed with strconv.Atoi, so it cannot carry newlines or other log text.

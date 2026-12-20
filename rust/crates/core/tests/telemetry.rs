@@ -47,8 +47,8 @@ async fn offline_samples_are_kept_up_to_the_limit_and_sent_after_reconnect() {
     hub.behaviour().accepted_tokens.insert("agent-token".into());
     let dir = agent_dir("offline");
     let mut config = settings(&dir, &hub.ws_url(), &[]);
-    config.heartbeat_interval = Duration::from_millis(200);
-    config.collect_interval = Duration::from_millis(100);
+    config.heartbeat_interval = Duration::from_millis(100);
+    config.collect_interval = Duration::from_millis(50);
     let mut timing = fast_timing();
     timing.telemetry_buffer = 5;
     let running = start(config, timing).await.unwrap();
@@ -70,11 +70,27 @@ async fn offline_samples_are_kept_up_to_the_limit_and_sent_after_reconnect() {
         matches!(e, Event::Refused { status: 503, .. }).then_some(())
     })
     .await;
-    // About 12 heartbeat ticks pass offline; only the newest 5 are kept.
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    // Wait for 16 offline collect ticks (at least 8 heartbeat ticks at the
+    // 1:2 ratio); only the newest 5 samples are kept.
+    let mut last_collected = running.agent.status_view().latest.collected_at;
+    let mut offline_collects = 0usize;
+    let deadline = Instant::now() + WAIT;
+    while offline_collects < 16 && Instant::now() < deadline {
+        let current = running.agent.status_view().latest.collected_at;
+        if current != last_collected {
+            last_collected = current;
+            offline_collects += 1;
+        } else {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    assert_eq!(
+        offline_collects, 16,
+        "telemetry kept sampling while offline"
+    );
     hub.behaviour().refuse_upgrade = false;
     hub.wait_connected(WAIT).await;
-    let burst = collect_messages(&mut hub, Duration::from_millis(150)).await;
+    let burst = collect_messages(&mut hub, Duration::from_millis(80)).await;
     assert_eq!(
         burst.first().map(|m| m["type"].clone()),
         Some(json!("heartbeat"))
