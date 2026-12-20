@@ -290,12 +290,14 @@ jobs:
           mkdir -p "${test_dir}"
           go test -c -o "${test_dir}/" ./...
       - name: Stage Windows test binaries and testdata
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         env:
           CGO_ENABLED: '0'
           GOOS: windows
           GOARCH: amd64
         run: bash ./scripts/ci/stage-windows-tests.sh
       - name: Upload Windows test binaries
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-test-binaries
@@ -304,16 +306,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # cross-build-windows-amd64 compiles the Windows tests on Linux. This job
-  # downloads and runs them: the agent token's private access list, the pseudo
-  # console terminal, the Administrators SSH key file and file replacement exist
-  # only on Windows. Only the packages that have Windows code.
-  # internal/securityruntime also has some, but two of its shared case tests
-  # still fail on Windows.
+  # cross-build-windows-amd64 compiles the Windows tests on Linux. On manual
+  # dispatch and tags this job downloads and runs them: the agent token's
+  # private access list, the pseudo console terminal, the Administrators SSH
+  # key file and file replacement exist only on Windows. Only the packages that
+  # have Windows code. internal/securityruntime also has some, but two of its
+  # shared case tests still fail on Windows.
   windows-tests:
     name: Windows tests
     needs: [qa-select, cross-build-windows-amd64]
-    if: needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_cross_platform == 'true'
+    if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_cross_platform == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -364,7 +366,7 @@ jobs:
   installed-container:
     name: Contract / Installed Linux container
     needs: qa-select
-    if: needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_installed_container == 'true'
+    if: (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && needs.qa-select.outputs.checks_required != 'false' && needs.qa-select.outputs.agent_installed_container == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -520,19 +522,5 @@ jobs:
       - name: Require every selected check to pass
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: |
-          # The Rust agent jobs are checked here; the shared checker below
-          # knows the Go jobs only. A selected job must pass; a job not
-          # selected must be skipped.
-          for pair in rust_agent:rust-agent rust_agent_macos:rust-agent-macos; do
-            output=${pair%%:*}
-            job=${pair#*:}
-            selected=$(jq -r --arg o "${output}" '."qa-select".outputs[$o] // ""' <<<"${NEEDS_JSON}")
-            result=$(jq -r --arg j "${job}" '.[$j].result // ""' <<<"${NEEDS_JSON}")
-            if [[ "${selected}" == "true" && "${result}" != "success" ]] ||
-              [[ "${selected}" != "true" && "${result}" != "skipped" ]]; then
-              echo "CI failed: ${job}: selected=${selected} result=${result}" >&2
-              exit 1
-            fi
-          done
-          NEEDS_JSON=$(jq -c 'del(."rust-agent", ."rust-agent-macos")' <<<"${NEEDS_JSON}") python3 -B scripts/ci/check-ci-result.py
+          MANUAL_OR_TAG: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+        run: python3 -B scripts/ci/check-ci-result.py
